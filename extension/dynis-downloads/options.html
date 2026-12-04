@@ -12,17 +12,49 @@
 	button { font: inherit; color: #fff; background: rgba(255, 255, 255, 0.12); border: 0; border-radius: 8px; padding: 7px 14px; cursor: pointer; }
 	button:hover { background: rgba(255, 255, 255, 0.18); }
 	button:focus-visible { outline: 2px solid #bf5af2; outline-offset: 2px; }
-	#status { margin-left: 10px; color: rgba(255, 255, 255, 0.7); }
+	#status, #saved { margin-left: 10px; color: rgba(255, 255, 255, 0.7); }
+	h1 + p, section { margin-bottom: 22px; }
+	label.row { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; }
+	label.block { display: block; margin: 0 0 6px; font-weight: 600; }
+	textarea, input[type="number"] { font: inherit; color: #fff; background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 8px; padding: 7px 9px; box-sizing: border-box; }
+	textarea { width: 100%; max-width: 46em; min-height: 64px; resize: vertical; margin-bottom: 12px; }
+	input[type="number"] { width: 110px; }
+	textarea:focus-visible, input:focus-visible { outline: 2px solid #bf5af2; outline-offset: 1px; }
+	.hint { font-size: 12px; color: rgba(255, 255, 255, 0.55); margin: -6px 0 12px; }
 </style>
 </head>
 <body>
-	<h1>Media from other sites</h1>
-	<p>
-		YouTube, YouTube Music, Spotify, Apple Music and SoundCloud work without this. To show media from any other
-		site that plays audio or video, allow DynIs to read it on all sites, then turn on "Other Sites" in DynIs → Settings
-		→ Browser. Only what the site publishes as now playing (title, artist, artwork, position) is read.
-	</p>
-	<button id="toggle" type="button">Allow Other Sites</button><span id="status" role="status"></span>
+	<section>
+		<h1>Downloads with DynIs</h1>
+		<p>
+			Downloads of the types below go to DynIs Downloads (up to 16 connections, pause and resume, survives a
+			restart). The browser's copy is cancelled only after DynIs says it has it; if DynIs isn't running the browser
+			keeps the download. Hold <b>Alt</b> while clicking a link to keep that download in the browser. Right-click a
+			link for <b>Download with DynIs</b>.
+		</p>
+		<label class="row"><input id="enabled" type="checkbox" /> Hand downloads to DynIs</label>
+		<label class="block" for="types">File types</label>
+		<textarea id="types" spellcheck="false"></textarea>
+		<p class="hint">Extensions separated by spaces. <code>r0*</code> matches r00, r01…</p>
+		<label class="block" for="minsize">Smallest size (KB)</label>
+		<input id="minsize" type="number" min="0" step="64" />
+		<p class="hint">Smaller downloads stay in the browser. A download whose size isn't known goes to DynIs.</p>
+		<label class="block" for="exclusions">Sites to leave alone</label>
+		<textarea id="exclusions" spellcheck="false" placeholder="example.com"></textarea>
+		<p class="hint">One site per line; it covers its subdomains too.</p>
+		<button id="save" type="button">Save</button><button id="reset" type="button" style="margin-left:8px">Defaults</button
+		><span id="saved" role="status"></span>
+	</section>
+	<section>
+		<h1>Media from other sites</h1>
+		<p>
+			YouTube, YouTube Music, Spotify, Apple Music and SoundCloud always work. To show media from any other site
+			that plays audio or video, turn on "Other Sites" in DynIs → Settings → Browser. Only what the site publishes as
+			now playing (title, artist, artwork, position) is read.
+		</p>
+		<span id="status" role="status"></span>
+	</section>
+	<script src="takeover-core.js"></script>
 	<script src="options.js"></script>
 </body>
 </html>

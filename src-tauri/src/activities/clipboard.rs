@@ -52,7 +52,7 @@ fn save_bmp(dib: &[u8]) -> Option<String> {
 }
 
 /// Reads the clipboard, or None when it is private, unreadable or empty.
-fn read_clipboard() -> Option<Captured> {
+fn read_clipboard(text_only: bool) -> Option<Captured> {
     use windows::core::w;
     use windows::Win32::Foundation::{HANDLE, HGLOBAL};
     use windows::Win32::System::DataExchange::{
@@ -92,7 +92,8 @@ fn read_clipboard() -> Option<Captured> {
                     }
                 }
             }
-            if IsClipboardFormatAvailable(CF_DIB.0 as u32).is_ok()
+            if !text_only
+                && IsClipboardFormatAvailable(CF_DIB.0 as u32).is_ok()
                 && IsClipboardFormatAvailable(CF_HDROP.0 as u32).is_err()
             {
                 let handle = GetClipboardData(CF_DIB.0 as u32).ok()?;
@@ -107,7 +108,7 @@ fn read_clipboard() -> Option<Captured> {
                 let path = save_bmp(&dib)?;
                 return Some(Captured { text: None, files: vec![path], image: true });
             }
-            if IsClipboardFormatAvailable(CF_HDROP.0 as u32).is_ok() {
+            if !text_only && IsClipboardFormatAvailable(CF_HDROP.0 as u32).is_ok() {
                 let handle: HANDLE = GetClipboardData(CF_HDROP.0 as u32).ok()?;
                 let drop = HDROP(handle.0);
                 let count = DragQueryFileW(drop, u32::MAX, None);
@@ -158,16 +159,27 @@ pub fn setup(app: AppHandle) {
                     continue;
                 }
                 last = seq;
-                // Off by default: the clipboard is only read when enabled.
-                if !module_enabled("bloom-activity-clipboard", false) {
+                // The clipboard is only read when the shelf capture (off by
+                // default) or the download link catch (on by default) is on.
+                let shelf = module_enabled("bloom-activity-clipboard", false);
+                let links = module_enabled(crate::dl::KEY_CLIPBOARD, true);
+                if !shelf && !links {
                     continue;
                 }
                 // DynIs's own copies (from the shelf) must not loop back in.
                 if crate::state::SHELF_COPYING.swap(false, std::sync::atomic::Ordering::Relaxed) {
                     continue;
                 }
-                if let Some(captured) = read_clipboard() {
-                    let _ = app.emit("clipboard-captured", captured);
+                // The link catch only ever needs text: no images are saved for it.
+                if let Some(captured) = read_clipboard(!shelf) {
+                    if links {
+                        if let Some(text) = &captured.text {
+                            crate::dl::clipboard_offer(text);
+                        }
+                    }
+                    if shelf {
+                        let _ = app.emit("clipboard-captured", captured);
+                    }
                 }
             }
         })

@@ -1,6 +1,6 @@
 [package]
 name = "bloom"
-version = "2.1.3"
+version = "2.5.0"
 description = ""
 authors = ["Kevin", "sehaz (original Bloom author)"]
 edition = "2021"
@@ -27,6 +27,8 @@ base64 = "0.22"
 sha2 = "0.10"
 getrandom = "0.3"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
+librqbit = { version = "9.1", default-features = false, features = ["rust-tls"] }
+anyhow = "1"
 tauri-plugin-autostart = "2.5.1"
 tauri-plugin-clipboard-manager = "2"
 window-vibrancy = "0.7.1"
@@ -97,22 +99,8 @@ rusqlite = { version = "0.37", features = ["bundled"] }
 webview2-com = "0.38"
 rustfft = "6"
 
-# Linux backend (2.1): MPRIS, UPower, BlueZ, logind and GNOME over D-Bus
-# (zbus), X11 window management (x11rb, pure Rust), GTK window hints, the
-# Secret Service for sign-in tokens.
-[target.'cfg(target_os = "linux")'.dependencies]
-sysinfo = { version = "0.37", default-features = false, features = ["system", "disk", "network"] }
-arboard = { version = "3", default-features = false }
-keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
-zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
-x11rb = "0.13"
-gtk = "0.18"
-
-# macOS backend (2.1).
-[target.'cfg(target_os = "macos")'.dependencies]
-objc2 = "0.6"
-objc2-foundation = { version = "0.3", features = ["NSString", "NSGeometry", "NSArray"] }
-objc2-app-kit = { version = "0.3", features = ["NSScreen", "NSWindow", "NSResponder", "NSView", "NSGraphics", "NSRunningApplication", "NSWorkspace", "NSPasteboard"] }
-sysinfo = { version = "0.37", default-features = false, features = ["system", "disk", "network"] }
-arboard = { version = "3", default-features = false }
-keyring = { version = "3", features = ["apple-native"] }
+# Smaller, faster release builds (no behaviour change).
+[profile.release]
+codegen-units = 1
+lto = "thin"
+strip = true

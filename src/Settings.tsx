@@ -4,7 +4,7 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { Effect } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { X, Settings, Palette, PanelTop, Monitor, Layers, Info, Megaphone, Globe, Target } from "lucide-react";
+import { X, Settings, Palette, PanelTop, Monitor, Layers, Info, Megaphone, Globe, Target, ArrowDownToLine } from "lucide-react";
 import {
 	useSettings,
 	GeneralTab,
@@ -14,7 +14,8 @@ import {
 	OverlaysTab,
 	AboutTab,
 	BrowserSettings,
-	GoalsSettings
+	GoalsSettings,
+	DownloadsSettings
 } from "./settings/index";
 import type { SettingsTab } from "./settings/index";
 import { useAnnouncement } from "./hooks/useAnnouncement";
@@ -33,17 +34,43 @@ const ALL_TABS: { id: SettingsTab; label: string; icon: typeof Settings }[] = [
 	{ id: "appearance", label: "Appearance", icon: Palette },
 	{ id: "notch", label: "Notch", icon: PanelTop },
 	{ id: "goals", label: "Goals", icon: Target },
+	{ id: "downloads", label: "Downloads", icon: ArrowDownToLine },
 	{ id: "browser", label: "Browser", icon: Globe },
 	{ id: "dock", label: "Dock", icon: Monitor },
 	{ id: "overlays", label: "Overlays", icon: Layers },
 	{ id: "about", label: "About", icon: Info }
 ];
 
-// No Dock tab on macOS (it has its own Dock).
+// The Dock tab shows while the dock feature is released.
 const TABS = ALL_TABS.filter((t) => t.id !== "dock" || has("dock"));
 
+/** A one-time request from another window to open on a tab (not a setting). */
+const OPEN_TAB_KEY = "bloom-settings-open-tab";
+
+function takeRequestedTab(): SettingsTab | null {
+	try {
+		const v = localStorage.getItem(OPEN_TAB_KEY);
+		if (!v) return null;
+		localStorage.removeItem(OPEN_TAB_KEY);
+		return TABS.some((t) => t.id === v) ? (v as SettingsTab) : null;
+	} catch {
+		return null;
+	}
+}
+
 function SettingsApp() {
-	const [activeTab, setActiveTab] = useState<SettingsTab>("general");
+	const [activeTab, setActiveTab] = useState<SettingsTab>(() => takeRequestedTab() ?? "general");
+	// The island's Downloads page asks for a tab (Options, Scheduler) while
+	// this window may already be open.
+	useEffect(() => {
+		const onStorage = (e: StorageEvent) => {
+			if (e.key !== OPEN_TAB_KEY || !e.newValue) return;
+			const tab = takeRequestedTab();
+			if (tab) setActiveTab(tab);
+		};
+		window.addEventListener("storage", onStorage);
+		return () => window.removeEventListener("storage", onStorage);
+	}, []);
 	const settings = useSettings();
 	// First-run setup (2.0): shown until finished, and again from About.
 	const [showGetStarted, setShowGetStarted] = useState(() => {
@@ -108,7 +135,7 @@ function SettingsApp() {
 		e.preventDefault();
 		e.stopPropagation();
 		try {
-			await appWindow.hide();
+			await invoke("close_settings_window");
 		} catch {}
 	};
 
@@ -260,6 +287,7 @@ function SettingsApp() {
 						/>
 					)}
 					{!showGetStarted && activeTab === "goals" && <GoalsSettings />}
+					{!showGetStarted && activeTab === "downloads" && <DownloadsSettings />}
 					{!showGetStarted && activeTab === "browser" && <BrowserSettings />}
 					{!showGetStarted && activeTab === "dock" && (
 						<DockTab

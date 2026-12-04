@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
+	ArrowDownToLine,
 	Heart,
 	FileText,
 	ListMusic,
@@ -248,6 +249,8 @@ interface Props {
 	spotifyQueue: SpotifyQueue | null;
 	liked: boolean | null;
 	onToggleLike: () => void;
+	/** DynIs Downloads: the video or song playing in a browser tab can be downloaded. */
+	onDownloadMedia?: (() => void) | null;
 	/** Jump to an up-next row of a web player (browser extension). */
 	onQueueJump?: (index: number) => void;
 	/** Today's study goals (personal build): progress and what's now or next. */
@@ -442,6 +445,17 @@ export function HomePanel(props: Props) {
 									<span className="home-artist">{media.artist}</span>
 									{media.sourceLabel && <span className="home-source">{media.sourceLabel}</span>}
 								</div>
+								{props.onDownloadMedia && (
+									<button
+										type="button"
+										className="home-icon-btn home-grab"
+										aria-label="Download this video or song"
+										title="Download"
+										onClick={props.onDownloadMedia}
+									>
+										<ArrowDownToLine size={15} />
+									</button>
+								)}
 								{props.liked !== null && (
 									<button
 										type="button"

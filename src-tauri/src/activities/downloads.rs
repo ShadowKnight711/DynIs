@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use tauri::AppHandle;
 
 #[cfg(windows)]
-fn downloads_dir() -> Option<PathBuf> {
+pub fn downloads_dir() -> Option<PathBuf> {
     unsafe {
         use windows::Win32::System::Com::CoTaskMemFree;
         use windows::Win32::UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
@@ -18,24 +18,6 @@ fn downloads_dir() -> Option<PathBuf> {
         CoTaskMemFree(Some(p.0 as *const _));
         path.map(PathBuf::from)
     }
-}
-
-/// The XDG download folder (localised, e.g. ~/Descargas), else ~/Downloads.
-#[cfg(target_os = "linux")]
-fn downloads_dir() -> Option<PathBuf> {
-    let from_tool = std::process::Command::new("xdg-user-dir")
-        .arg("DOWNLOAD")
-        .output()
-        .ok()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .filter(|p| !p.is_empty() && std::path::Path::new(p).is_dir());
-    from_tool.map(PathBuf::from).or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join("Downloads")))
-}
-
-/// ~/Downloads
-#[cfg(target_os = "macos")]
-fn downloads_dir() -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os("HOME")?).join("Downloads"))
 }
 
 /// The file's display name without the browser's temporary extension.

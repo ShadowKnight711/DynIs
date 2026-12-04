@@ -164,7 +164,7 @@
 	/** True when two states differ in anything but the clock position. */
 	function stateChanged(a, b) {
 		if (!a || !b) return a !== b;
-		var keys = ["site", "title", "artist", "art", "durationMs", "playing", "canNext", "canPrev", "canSeek", "queueKind"];
+		var keys = ["site", "title", "artist", "art", "durationMs", "playing", "canNext", "canPrev", "canSeek", "queueKind", "pageUrl"];
 		for (var i = 0; i < keys.length; i++) if (a[keys[i]] !== b[keys[i]]) return true;
 		if (a.queue.length !== b.queue.length) return true;
 		for (var j = 0; j < a.queue.length; j++) {

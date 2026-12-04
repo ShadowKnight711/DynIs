@@ -1,0 +1,12 @@
+DynIs bundles these programs for video downloads. They run as separate programs.
+
+yt-dlp 2026.11.23
+  License: The Unlicense (public domain)
+  Source:  https://github.com/yt-dlp/yt-dlp
+
+ffmpeg.exe and ffprobe.exe (FFmpeg N-129477-g0c92fd587b, win64, GPL build)
+  License: GNU General Public License v3 (full text in FFMPEG-LICENSE.txt)
+  Built by: https://github.com/yt-dlp/FFmpeg-Builds (build scripts and configuration)
+  Source:  https://github.com/FFmpeg/FFmpeg/tree/0c92fd587b
+           https://ffmpeg.org/download.html
+  FFmpeg is a trademark of Fabrice Bellard, originator of the FFmpeg project.

@@ -1,18 +1,36 @@
 {
   "manifest_version": 3,
   "name": "DynIs Downloads & Media",
-  "version": "1.1.1",
-  "description": "Shows your downloads and what’s playing on YouTube, YouTube Music, Spotify, Apple Music and SoundCloud in the DynIs island on this PC, with its controls. Nothing leaves your computer.",
+  "version": "1.2.1",
+  "description": "Hands big browser downloads, torrents and videos to DynIs Downloads (multi-connection, resumable), and shows your downloads and what’s playing on YouTube, YouTube Music, Spotify, Apple Music and SoundCloud in the DynIs island on this PC. Nothing leaves your computer.",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuu1Fo32fGYfFhA6c3vdduqFtJ2JzC9AlhQdy+pIosbjggpioXEl0u5/7m3fNhkawijE9LRPjuOzNLJfloS2yo+w5QmNVtpakm7PkVlA5k1P79z+FBExS+AFF5GejMReLSFSeTjPaSQlEHIIuO+133Zn3m1im4d/TE+6fIzfnmksBSG3d8iThkAdmg06a+REPihzhfmPOwt8CFvN2ZmheRu10pqgZeYcczyGzoXx/bKtdwvOmm+oCL5D2IZhWRZClrmbk1OxcaNmw4GH9yrNKluDZFgewMzfBgarCl7DgvH4OTRkbwsGj7rk95uWq+nHi9zvkJKfq9Fmqggfh/xHkXwIDAQAB",
   "permissions": [
     "downloads",
     "nativeMessaging",
     "storage",
-    "scripting"
+    "scripting",
+    "cookies",
+    "contextMenus",
+    "webRequest"
   ],
-  "optional_host_permissions": [
+  "host_permissions": [
     "<all_urls>"
   ],
+  "action": {
+    "default_title": "Download Video with DynIs",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
   "background": {
     "service_worker": "background.js"
   },
@@ -30,6 +48,16 @@
         "content.js"
       ],
       "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "link-watch.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": true
     }
   ],
   "options_ui": {

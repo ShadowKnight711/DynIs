@@ -28,10 +28,15 @@ pub static NOTCH_IS_HOVERED: AtomicBool = AtomicBool::new(false);
 /// Frontend-reported whether the notch is actually on screen. While false in
 /// smart/peek mode the notch must stay click-through even over its footprint.
 pub static NOTCH_IS_VISIBLE: AtomicBool = AtomicBool::new(true);
+// A sheet that needs an answer (New Download, video quality, yt-dlp consent)
+// is open: the island takes clicks even over a full-screen app.
+pub static ISLAND_MODAL: AtomicBool = AtomicBool::new(false);
 pub static MENU_IS_OPEN: AtomicBool = AtomicBool::new(false);
 // The dock window's handle, for the mouse hook to tell whether a press lands
 // on the dock (which closes its own menus) or outside it.
 pub static DOCK_HWND: AtomicIsize = AtomicIsize::new(0);
+/// The island (main) window, for the mouse hook.
+pub static MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
 pub static MENU_RECT: Mutex<Option<IntRect>> = Mutex::new(None);
 pub static ICON_CACHE: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
 

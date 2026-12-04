@@ -6,7 +6,7 @@ It talks only to the DynIs app on your PC (browser *native messaging*); nothing 
 
 The extension ships inside DynIs, and setup walks you through installing it. It isn't in a browser store, so it's installed in Developer mode.
 
-## Brave, Chrome, Edge (and Chromium, Vivaldi on Linux)
+## Brave, Chrome, Edge (and Chromium, Vivaldi)
 
 1. In DynIs, click **Open Browser** (setup or Settings → Browser). It opens the extensions page and the extension folder, and copies the folder path.
 2. Turn on **Developer mode** (top right of the extensions page).

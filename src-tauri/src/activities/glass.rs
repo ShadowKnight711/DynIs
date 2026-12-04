@@ -18,16 +18,33 @@ static EXCLUDED: AtomicBool = AtomicBool::new(false);
 pub const SCALE_DOWN: i32 = 4;
 
 pub fn live_blur_enabled() -> bool {
-    crate::utils::get_setting_str_static("bloom-island-material").as_deref() == Some("glass-live")
-        && crate::utils::get_setting_str_static("bloom-island-style").as_deref() != Some("notch")
+    wants_capture_exclusion(
+        crate::utils::get_setting_str_static("bloom-island-material").as_deref(),
+        crate::utils::get_setting_str_static("bloom-island-style").as_deref(),
+    )
 }
 
+/// Only "Glass (live blur)" on the capsule hides the island from capture.
+/// Ink and plain Glass (a tint drawn by the island itself) never do.
+pub fn wants_capture_exclusion(material: Option<&str>, style: Option<&str>) -> bool {
+    material == Some("glass-live") && style != Some("notch")
+}
+
+/// Puts the window's capture setting where it should be. Reads the window's
+/// actual affinity each time (not a remembered flag), so a stale exclusion
+/// is always undone once live blur is off.
 fn set_excluded(app: &AppHandle, exclude: bool) {
-    if EXCLUDED.load(Ordering::Relaxed) == exclude {
+    let Some(hwnd) = app.get_webview_window("main").and_then(|w| w.hwnd().ok()) else { return };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowDisplayAffinity, SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
+    };
+    let mut current = 0u32;
+    let known = unsafe { GetWindowDisplayAffinity(hwnd, &mut current) }.is_ok();
+    let is_excluded = if known { current != WDA_NONE.0 } else { EXCLUDED.load(Ordering::Relaxed) };
+    if is_excluded == exclude {
+        EXCLUDED.store(exclude, Ordering::Relaxed);
         return;
     }
-    let Some(hwnd) = app.get_webview_window("main").and_then(|w| w.hwnd().ok()) else { return };
-    use windows::Win32::UI::WindowsAndMessaging::{SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE};
     let result = unsafe { SetWindowDisplayAffinity(hwnd, if exclude { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE }) };
     // Only count as excluded once Windows accepted it: capturing without the
     // exclusion would capture the island itself.
@@ -161,6 +178,16 @@ pub fn glass_capture(app: AppHandle) -> tauri::ipc::Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_live_blur_hides_from_capture() {
+        assert!(wants_capture_exclusion(Some("glass-live"), Some("pill")));
+        assert!(wants_capture_exclusion(Some("glass-live"), None));
+        assert!(!wants_capture_exclusion(Some("glass"), Some("pill")));
+        assert!(!wants_capture_exclusion(Some("ink"), Some("pill")));
+        assert!(!wants_capture_exclusion(None, None));
+        assert!(!wants_capture_exclusion(Some("glass-live"), Some("notch")));
+    }
 
     /// Measures one capture of a 680×332 area (run with --ignored --nocapture).
     #[test]

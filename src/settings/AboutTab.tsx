@@ -4,6 +4,7 @@ import changelog from "../../CHANGELOG.md?raw";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { GithubIcon } from "../icons";
 import { SettingRow } from "./SettingRow";
+import { UpdatesSection } from "./UpdatesSection";
 
 interface AboutTabProps {
 	appVersion: string;
@@ -39,38 +40,21 @@ export function AboutTab({
 	return (
 		<div className="about-tab-container">
 			<div className="about-header">
-				<img src="/bloom.png" className="about-logo" alt="DynIs Logo" draggable={false} />
+				<img src="/dynis.png" className="about-logo" alt="DynIs Logo" draggable={false} />
 				<h1 className="about-title">DynIs</h1>
 				<p className="about-version">
 					Version {appVersion}
 					{import.meta.env.VITE_DYNIS_EDITION ? ` (${import.meta.env.VITE_DYNIS_EDITION})` : ""}
 				</p>
 				<p className="about-made-by">Made by Kevin</p>
-				<p className="about-credit">
-					Based on{" "}
-					<button
-						className="about-author"
-						onClick={() => openUrl("https://github.com/SehajveerSingh2005/bloom")}
-						title="Bloom on GitHub"
-					>
-						<GithubIcon size={12} />
-						<span>Bloom</span>
-					</button>{" "}
-					by Sehajveer Singh · Licensed under{" "}
-					<button
-						className="about-author"
-						onClick={() => openUrl("https://www.gnu.org/licenses/gpl-3.0.html")}
-						title="GNU General Public License v3"
-					>
-						<span>GPLv3</span>
-					</button>
-				</p>
 			</div>
 
 			<div className="setting-group-label">What's new</div>
 			<div className="setting-group about-changelog">
 				<Changelog version={appVersion} />
 			</div>
+
+			<UpdatesSection />
 
 			<div className="setting-group-label setting-group-label--spaced">Setup</div>
 			<div className="setting-group">
@@ -82,6 +66,51 @@ export function AboutTab({
 					divider={false}
 					onClick={onGetStarted}
 				/>
+			</div>
+
+			<div className="setting-group-label setting-group-label--spaced">Licenses</div>
+			<div className="setting-group setting-group--padded about-licenses">
+				<p>
+					DynIs is free software under{" "}
+					<button
+						type="button"
+						className="about-author"
+						onClick={() => openUrl("https://www.gnu.org/licenses/gpl-3.0.html")}
+						title="GNU General Public License v3"
+					>
+						GPLv3
+					</button>
+					. Includes code from{" "}
+					<button
+						type="button"
+						className="about-author"
+						onClick={() => openUrl("https://github.com/SehajveerSingh2005/bloom")}
+						title="Bloom on GitHub"
+					>
+						<GithubIcon size={12} />
+						<span>Bloom</span>
+					</button>{" "}
+					by Sehajveer Singh (GPLv3).
+				</p>
+				<p>
+					Video downloads use{" "}
+					<button type="button" className="about-author" onClick={() => openUrl("https://github.com/yt-dlp/yt-dlp")} title="yt-dlp on GitHub">
+						yt-dlp
+					</button>{" "}
+					(Unlicense) and{" "}
+					<button type="button" className="about-author" onClick={() => openUrl("https://ffmpeg.org/legal.html")} title="FFmpeg license">
+						FFmpeg
+					</button>
+					, bundled as a GPLv3 build from{" "}
+					<button type="button" className="about-author" onClick={() => openUrl("https://github.com/yt-dlp/FFmpeg-Builds")} title="FFmpeg builds and their source">
+						yt-dlp/FFmpeg-Builds
+					</button>
+					. Its source code:{" "}
+					<button type="button" className="about-author" onClick={() => openUrl(FFMPEG_SOURCE)} title="FFmpeg source for the bundled build">
+						FFmpeg on GitHub
+					</button>
+					. The licence text is in the tools folder next to DynIs.
+				</p>
 			</div>
 
 			<div className="setting-group-label setting-group-label--spaced">Data</div>
@@ -105,6 +134,9 @@ export function AboutTab({
 		</div>
 	);
 }
+
+/** The FFmpeg source the bundled ffmpeg.exe / ffprobe.exe were built from (GPL). */
+const FFMPEG_SOURCE = "https://github.com/FFmpeg/FFmpeg/tree/0c92fd587b";
 
 interface Release {
 	version: string;

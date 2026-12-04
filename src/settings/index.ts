@@ -8,4 +8,5 @@ export { OverlaysTab } from "./OverlaysTab";
 export { AboutTab } from "./AboutTab";
 export { BrowserSettings } from "./BrowserSettings";
 export { GoalsSettings } from "./GoalsSettings";
+export { DownloadsSettings } from "./DownloadsSettings";
 export type { WidgetConfig, SettingsTab, SettingRowProps } from "./types";

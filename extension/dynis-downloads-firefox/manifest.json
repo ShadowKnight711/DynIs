@@ -1,20 +1,39 @@
 {
   "manifest_version": 3,
   "name": "DynIs Downloads & Media",
-  "version": "1.1.1",
-  "description": "Shows your downloads and what’s playing on YouTube, YouTube Music, Spotify, Apple Music and SoundCloud in the DynIs island on this PC, with its controls. Nothing leaves your computer.",
+  "version": "1.2.1",
+  "description": "Hands big browser downloads, torrents and videos to DynIs Downloads (multi-connection, resumable), and shows your downloads and what’s playing on YouTube, YouTube Music, Spotify, Apple Music and SoundCloud in the DynIs island on this PC. Nothing leaves your computer.",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
   "permissions": [
     "downloads",
     "nativeMessaging",
     "storage",
-    "scripting"
+    "scripting",
+    "cookies",
+    "contextMenus",
+    "webRequest"
   ],
-  "optional_host_permissions": [
+  "host_permissions": [
     "<all_urls>"
   ],
+  "action": {
+    "default_title": "Download Video with DynIs",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
   "background": {
     "scripts": [
       "media-core.js",
+      "takeover-core.js",
       "background.js"
     ]
   },
@@ -32,6 +51,16 @@
         "content.js"
       ],
       "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "link-watch.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": true
     }
   ],
   "options_ui": {

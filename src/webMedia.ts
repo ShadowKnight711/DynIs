@@ -28,6 +28,8 @@ export interface WebMedia {
 	canSeek: boolean;
 	queueKind: "queue" | "upnext" | "none" | string;
 	queue: WebQueueItem[];
+	/** The tab's address (for the video grabber). */
+	pageUrl?: string | null;
 }
 
 /** The `browser-media` event payload (null when no tab plays anything). */

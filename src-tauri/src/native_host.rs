@@ -41,7 +41,7 @@ pub const BROWSER_KEYS: [&str; 3] = [
 ];
 
 #[cfg(windows)]
-fn data_dir() -> Option<PathBuf> {
+pub(crate) fn data_dir() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("com.kevin.dynis"))
 }
 
@@ -148,6 +148,9 @@ pub struct WebMedia {
     pub queue_kind: String,
     #[serde(default)]
     pub queue: Vec<QueueItem>,
+    /// The tab's address (for the island's "download this video" glyph).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_url: Option<String>,
 }
 
 /// What the host writes to `browser-media.json`.
@@ -229,6 +232,10 @@ pub fn sanitize_media(media: WebMedia) -> Option<WebMedia> {
         art: https_only(media.art.clone()),
         queue_kind,
         queue,
+        page_url: media
+            .page_url
+            .clone()
+            .filter(|u| u.len() <= 2000 && crate::dl::names::is_http_url(u)),
         ..media
     })
 }
@@ -244,6 +251,8 @@ enum Message {
         #[serde(default)]
         media: Option<WebMedia>,
     },
+    /// DynIs Downloads: the extension asks DynIs to take a download over.
+    Takeover(crate::dl::inbox::Request),
 }
 
 fn now_ms() -> i64 {
@@ -385,6 +394,23 @@ pub fn run_host(args: &[String]) {
     while let Some(frame) = read_frame(&mut stdin) {
         let Ok(message) = serde_json::from_slice::<Message>(&frame) else { continue };
         let now = now_ms();
+        if let Message::Takeover(req) = message {
+            // The app answers within a few seconds; meanwhile keep reading.
+            std::thread::spawn(move || {
+                let id = req.req_id.clone();
+                // A browser never names a local file: only DynIs's own "open with" does.
+                let req = crate::dl::inbox::Request { torrent_file: None, ..req };
+                let ack = match crate::dl::inbox::sanitize(req) {
+                    Some(r) => crate::dl::inbox::hand_off(&r),
+                    None => crate::dl::inbox::Ack { ok: false, id: None, error: Some("bad request".into()) },
+                };
+                let frame = encode_frame(&serde_json::json!({ "type": "takeover-result", "reqId": id, "ok": ack.ok, "error": ack.error }));
+                let mut out = std::io::stdout().lock();
+                let _ = out.write_all(&frame);
+                let _ = out.flush();
+            });
+            continue;
+        }
         if let Message::Media { browser, media: m } = message {
             let allowed = sites.lock().ok().and_then(|s| s.clone());
             media = MediaState {
@@ -405,7 +431,7 @@ pub fn run_host(args: &[String]) {
                 // Keep only recent finishes.
                 state.finished.retain(|f| now - f.at < 30_000);
             }
-            Message::Media { .. } => {}
+            Message::Media { .. } | Message::Takeover(_) => {}
         }
         state.updated = now;
         write_state(&state);
@@ -590,235 +616,7 @@ pub fn open_extension_install(app: tauri::AppHandle) -> Result<String, String> {
 
 // ── macOS ──
 
-/// ~/Library/Application Support/com.kevin.dynis
-#[cfg(target_os = "macos")]
-fn data_dir() -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os("HOME")?).join("Library/Application Support/com.kevin.dynis"))
-}
-
-/// Where each browser looks for native hosts on macOS (per user), relative
-/// to ~/Library/Application Support. Firefox gets its own manifest.
-#[cfg(target_os = "macos")]
-pub const MAC_HOST_DIRS: [&str; 4] = [
-    "BraveSoftware/Brave-Browser/NativeMessagingHosts",
-    "Google/Chrome/NativeMessagingHosts",
-    "Microsoft Edge/NativeMessagingHosts",
-    "Mozilla/NativeMessagingHosts",
-];
-
-/// Writes `com.kevin.dynis.json` into each browser's host folder. Idempotent.
-#[cfg(target_os = "macos")]
-pub fn register() {
-    let (Some(home), Ok(exe)) = (std::env::var_os("HOME"), std::env::current_exe()) else { return };
-    let base = PathBuf::from(home).join("Library/Application Support");
-    let exe = exe.to_string_lossy();
-    for dir in MAC_HOST_DIRS {
-        let firefox = dir.starts_with("Mozilla");
-        // Only browsers that are installed have their support folder.
-        let browser_root = base.join(dir.split('/').next().unwrap_or(dir));
-        if !browser_root.exists() {
-            continue;
-        }
-        let folder = base.join(dir);
-        let _ = std::fs::create_dir_all(&folder);
-        let content = if firefox { firefox_manifest_json(&exe) } else { manifest_json(&exe) };
-        let _ = write_if_changed(&folder.join(format!("{HOST_NAME}.json")), &content);
-    }
-}
-
-#[cfg(target_os = "macos")]
-const MAC_BROWSERS: [(&str, &str); 4] = [
-    ("Brave", "Brave Browser"),
-    ("Chrome", "Google Chrome"),
-    ("Edge", "Microsoft Edge"),
-    ("Firefox", "Firefox"),
-];
-
-#[cfg(target_os = "macos")]
-fn mac_app_installed(app: &str) -> bool {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-    [PathBuf::from("/Applications"), home.join("Applications")]
-        .iter()
-        .any(|d| d.join(format!("{app}.app")).exists())
-}
-
-/// Which supported browsers are installed (/Applications or ~/Applications).
-#[cfg(target_os = "macos")]
-#[tauri::command]
-pub fn detect_browsers() -> Vec<String> {
-    MAC_BROWSERS
-        .iter()
-        .filter(|(_, app)| mac_app_installed(app))
-        .map(|(name, _)| name.to_string())
-        .collect()
-}
-
-#[cfg(target_os = "macos")]
-fn mac_open(args: &[&str]) -> bool {
-    std::process::Command::new("/usr/bin/open").args(args).status().is_ok_and(|s| s.success())
-}
-
-/// Opens the extension folder in Finder and the browser's extensions page
-/// (Brave, else Chrome, else Edge). Returns the same names as on Windows.
-#[cfg(target_os = "macos")]
-#[tauri::command]
-pub fn open_extension_install(app: tauri::AppHandle) -> Result<String, String> {
-    let folder = extension_folder(app).ok_or("The extension folder is missing. Reinstall DynIs to restore it.")?;
-    mac_open(&[&folder]);
-    for (token, app, url) in [
-        ("brave.exe", "Brave Browser", "brave://extensions"),
-        ("chrome.exe", "Google Chrome", "chrome://extensions"),
-        ("msedge.exe", "Microsoft Edge", "edge://extensions"),
-    ] {
-        if mac_app_installed(app) && mac_open(&["-a", app, url]) {
-            return Ok(token.into());
-        }
-    }
-    Err("Brave, Chrome or Edge wasn't found on this Mac.".into())
-}
-
-/// Opens Firefox's temporary add-on page and the folder with the extension.
-#[cfg(target_os = "macos")]
-#[tauri::command]
-pub fn open_firefox_extension_install(app: tauri::AppHandle) -> Result<String, String> {
-    use tauri::Manager;
-    let dir = app.path().resource_dir().map_err(|e| e.to_string())?.join("extension-firefox");
-    if !dir.join("manifest.json").exists() {
-        return Err("The Firefox extension folder is missing. Reinstall DynIs to restore it.".into());
-    }
-    let folder = dir.to_string_lossy().to_string();
-    mac_open(&[&folder]);
-    if mac_app_installed("Firefox") && mac_open(&["-a", "Firefox", "about:debugging#/runtime/this-firefox"]) {
-        Ok(folder)
-    } else {
-        Err("Firefox wasn't found on this Mac.".into())
-    }
-}
-
 // ── Linux ──
-
-/// $XDG_DATA_HOME/com.kevin.dynis (~/.local/share/com.kevin.dynis).
-#[cfg(target_os = "linux")]
-pub fn linux_data_dir() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".local/share")))?;
-    Some(base.join("com.kevin.dynis"))
-}
-
-#[cfg(target_os = "linux")]
-fn data_dir() -> Option<PathBuf> {
-    linux_data_dir()
-}
-
-/// The program browsers start as the host. An AppImage runs from a new
-/// temporary mount each time, so its own file ($APPIMAGE) is registered.
-#[cfg(target_os = "linux")]
-fn linux_host_exe() -> Option<String> {
-    if let Some(appimage) = std::env::var_os("APPIMAGE") {
-        return Some(PathBuf::from(appimage).to_string_lossy().into_owned());
-    }
-    std::env::current_exe().ok().map(|p| p.to_string_lossy().into_owned())
-}
-
-/// Writes `com.kevin.dynis.json` into each installed browser's host folder
-/// (~/.config/…/NativeMessagingHosts, ~/.mozilla/native-messaging-hosts).
-/// Snap and Flatpak browsers are sandboxed and can't start it; see
-/// LINUX-BUILD.md. Idempotent.
-#[cfg(target_os = "linux")]
-pub fn register() {
-    let (Some(home), Some(exe)) = (std::env::var_os("HOME"), linux_host_exe()) else { return };
-    let home = PathBuf::from(home);
-    for (_, dir, firefox) in crate::linuxparse::LINUX_HOST_DIRS {
-        // Only browsers that have been run have their profile folder.
-        let profile_root = home.join(dir.rsplit_once('/').map(|(p, _)| p).unwrap_or(dir));
-        if !profile_root.exists() {
-            continue;
-        }
-        let folder = home.join(dir);
-        let _ = std::fs::create_dir_all(&folder);
-        let content = if firefox { firefox_manifest_json(&exe) } else { manifest_json(&exe) };
-        let _ = write_if_changed(&folder.join(format!("{HOST_NAME}.json")), &content);
-    }
-}
-
-/// (name shown, programs to try, extensions page) for each Chromium browser.
-#[cfg(target_os = "linux")]
-const LINUX_CHROMIUMS: [(&str, &[&str], &str); 5] = [
-    ("Brave", &["brave-browser", "brave"], "brave://extensions"),
-    ("Chrome", &["google-chrome", "google-chrome-stable"], "chrome://extensions"),
-    ("Chromium", &["chromium", "chromium-browser"], "chrome://extensions"),
-    ("Edge", &["microsoft-edge", "microsoft-edge-stable"], "edge://extensions"),
-    ("Vivaldi", &["vivaldi", "vivaldi-stable"], "vivaldi://extensions"),
-];
-
-#[cfg(target_os = "linux")]
-fn on_path(program: &str) -> bool {
-    std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(program).is_file()))
-}
-
-/// Which supported browsers are installed.
-#[cfg(target_os = "linux")]
-#[tauri::command]
-pub fn detect_browsers() -> Vec<String> {
-    let mut found: Vec<String> = LINUX_CHROMIUMS
-        .iter()
-        .filter(|(_, programs, _)| programs.iter().any(|p| on_path(p)))
-        .map(|(name, _, _)| name.to_string())
-        .collect();
-    if on_path("firefox") {
-        found.push("Firefox".into());
-    }
-    found
-}
-
-#[cfg(target_os = "linux")]
-fn xdg_open(target: &str) -> bool {
-    std::process::Command::new("xdg-open").arg(target).spawn().is_ok()
-}
-
-/// Opens the extension folder and a Chromium browser's extensions page
-/// (Brave, Chrome, Chromium, Edge or Vivaldi). Returns the same names as on
-/// Windows for the first three.
-#[cfg(target_os = "linux")]
-#[tauri::command]
-pub fn open_extension_install(app: tauri::AppHandle) -> Result<String, String> {
-    let folder = extension_folder(app).ok_or("The extension folder is missing. Reinstall DynIs to restore it.")?;
-    xdg_open(&folder);
-    for (name, programs, url) in LINUX_CHROMIUMS {
-        if let Some(p) = programs.iter().find(|p| on_path(p)) {
-            if std::process::Command::new(p).arg(url).spawn().is_ok() {
-                return Ok(match name {
-                    "Brave" => "brave.exe",
-                    "Chrome" => "chrome.exe",
-                    "Edge" => "msedge.exe",
-                    other => other,
-                }
-                .into());
-            }
-        }
-    }
-    Err("Brave, Chrome, Chromium or Edge wasn't found on this PC.".into())
-}
-
-/// Opens Firefox's temporary add-on page and the folder with the extension.
-#[cfg(target_os = "linux")]
-#[tauri::command]
-pub fn open_firefox_extension_install(app: tauri::AppHandle) -> Result<String, String> {
-    use tauri::Manager;
-    let dir = app.path().resource_dir().map_err(|e| e.to_string())?.join("extension-firefox");
-    if !dir.join("manifest.json").exists() {
-        return Err("The Firefox extension folder is missing. Reinstall DynIs to restore it.".into());
-    }
-    let folder = dir.to_string_lossy().to_string();
-    xdg_open(&folder);
-    if on_path("firefox") && std::process::Command::new("firefox").arg("about:debugging#/runtime/this-firefox").spawn().is_ok() {
-        Ok(folder)
-    } else {
-        Err("Firefox wasn't found on this PC.".into())
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -952,6 +750,21 @@ mod tests {
         let bytes = encode_frame(&serde_json::json!({ "a": 1 }));
         assert_eq!(&bytes[..4], &7u32.to_le_bytes());
         assert_eq!(&bytes[4..], br#"{"a":1}"#);
+    }
+
+    #[test]
+    fn reads_a_takeover_request() {
+        let bytes = frame(r#"{"type":"takeover","reqId":"r7","url":"https://dl.example.com/a.iso","filename":"a.iso","size":1048576,"referrer":"https://example.com/","cookies":"s=1","userAgent":"Mozilla/5.0"}"#);
+        let f = read_frame(&mut &bytes[..]).unwrap();
+        match serde_json::from_slice::<Message>(&f).unwrap() {
+            Message::Takeover(r) => {
+                assert_eq!(r.req_id, "r7");
+                assert_eq!(r.size, Some(1_048_576));
+                assert_eq!(r.cookies.as_deref(), Some("s=1"));
+                assert!(!r.force);
+            }
+            _ => panic!("wrong message"),
+        }
     }
 
     #[test]

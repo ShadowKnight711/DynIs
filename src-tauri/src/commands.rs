@@ -128,6 +128,21 @@ pub async fn update_dock_rect(rect: IntRect) {
     }
 }
 
+/// The island shows a sheet that waits for an answer: keep it clickable
+/// (and on top) whatever is in the foreground, and re-run hit-testing now.
+#[tauri::command]
+pub fn set_island_modal(app: AppHandle, on: bool) {
+    crate::state::ISLAND_MODAL.store(on, Ordering::Relaxed);
+    if on {
+        if let Some(main) = app.get_webview_window("main") {
+            if let Ok(hwnd) = main.hwnd() {
+                crate::utils::re_assert_topmost(hwnd);
+            }
+        }
+    }
+    crate::services::refresh_main_interaction(&app);
+}
+
 #[tauri::command]
 pub async fn update_notch_rect(rect: IntRect) {
     if let Ok(mut r) = NOTCH_RECT.lock() {
@@ -168,7 +183,7 @@ pub async fn init_dock(app: AppHandle, mode: String) {
         return;
     }
 
-    if let Some(dock_win) = app.get_webview_window("dock") {
+    if let Some(dock_win) = ensure_dock(&app) {
         crate::services::webview_memory_low(&dock_win, false);
         // 1. Always show first — idempotent, required before any positioning
         if dock_win.show().is_err() {
@@ -282,6 +297,69 @@ pub async fn init_dock(app: AppHandle, mode: String) {
             CURRENT_FOREGROUND_MAXIMIZED.load(Ordering::Relaxed),
         );
     }
+}
+
+/// The dock window, built from tauri.conf.json the first time it's needed.
+/// People who keep the dock off never pay for its webview.
+pub fn ensure_dock(app: &AppHandle) -> Option<tauri::WebviewWindow> {
+    use crate::state::{DOCK_APPBAR_REGISTERED, DOCK_HWND, DOCK_WINDOW_RECT};
+    if let Some(w) = app.get_webview_window("dock") {
+        return Some(w);
+    }
+    let conf = app.config().app.windows.iter().find(|w| w.label == "dock")?.clone();
+    let dock_win = tauri::WebviewWindowBuilder::from_config(app, &conf).ok()?.build().ok()?;
+    // The dock window has a window region, so it stays layered (see set_click_through).
+    let _ = dock_win.set_ignore_cursor_events(true);
+    if let Ok(hwnd) = dock_win.hwnd() {
+        DOCK_HWND.store(hwnd.0 as isize, Ordering::Relaxed);
+    }
+    let dock_clone = dock_win.clone();
+    let update_rect = move || {
+        if let (Ok(p), Ok(s)) = (dock_clone.outer_position(), dock_clone.outer_size()) {
+            if let Ok(mut lock) = DOCK_WINDOW_RECT.lock() {
+                *lock = Some((p, s));
+            }
+        }
+    };
+    update_rect();
+    let dock_for_events = dock_win.clone();
+    let handle = app.clone();
+    // A grown layered window needs a new layer, or its new part takes no
+    // clicks (see utils::refresh_layer).
+    let layer_size = std::sync::atomic::AtomicU64::new(0);
+    if let (Ok(hwnd), Ok(size)) = (dock_win.hwnd(), dock_win.outer_size()) {
+        crate::utils::refresh_layer_on_resize(hwnd, &layer_size, size.width, size.height);
+    }
+    dock_win.on_window_event(move |e| match e {
+        tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
+            update_rect();
+            if let tauri::WindowEvent::Resized(size) = e {
+                if let Ok(hwnd) = dock_for_events.hwnd() {
+                    crate::utils::refresh_layer_on_resize(hwnd, &layer_size, size.width, size.height);
+                }
+            }
+            crate::services::sync_overlays(&handle);
+        }
+        tauri::WindowEvent::ScaleFactorChanged { .. } => {
+            let h = handle.clone();
+            if DOCK_APPBAR_REGISTERED.load(Ordering::Relaxed) {
+                let w = dock_for_events.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                    crate::services::register_dock_appbar(w);
+                    crate::services::sync_overlays(&h);
+                });
+            } else {
+                crate::services::sync_overlays(&h);
+            }
+        }
+        tauri::WindowEvent::CloseRequested { api, .. } => {
+            api.prevent_close();
+            restore_taskbar_and_exit(&handle);
+        }
+        _ => {}
+    });
+    Some(dock_win)
 }
 
 fn disable_dock(app: &AppHandle) {
@@ -2189,10 +2267,67 @@ pub fn hide_native_osd() {
     }
 }
 
+/// The settings window is built when first opened and destroyed when closed,
+/// so its WebView2 renderer (~60-100 MB) is not kept while nobody looks at it.
+fn settings_window(app: &AppHandle) -> Option<tauri::WebviewWindow> {
+    if let Some(win) = app.get_webview_window("settings") {
+        return Some(win);
+    }
+    let conf = app.config().app.windows.iter().find(|w| w.label == "settings")?.clone();
+    let win = tauri::WebviewWindowBuilder::from_config(app, &conf).ok()?.build().ok()?;
+    let _ = window_vibrancy::apply_mica(&win, None);
+    let w = win.clone();
+    win.on_window_event(move |event| {
+        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+            api.prevent_close();
+            let _ = w.hide();
+            let _ = w.destroy();
+        }
+    });
+    Some(win)
+}
+
+/// The island tells the backend when it opens and when it has been closed for
+/// a while. Closed, its webview runs at WebView2's Low memory target (caches
+/// trimmed, nothing else changes); open, back to Normal. Hidden helper
+/// windows (the overlay between OSDs) follow the same rule.
+#[tauri::command]
+pub fn set_island_active(app: AppHandle, active: bool) {
+    if let Some(main) = app.get_webview_window("main") {
+        crate::services::webview_memory_low(&main, !active);
+    }
+    if let Some(ov) = app.get_webview_window("overlay") {
+        let visible = ov.is_visible().unwrap_or(false);
+        crate::services::webview_memory_low(&ov, !visible);
+    }
+}
+
+/// Settings' close button: hide at once, then free the webview.
+#[tauri::command]
+pub fn close_settings_window(app: AppHandle) {
+    if let Some(win) = app.get_webview_window("settings") {
+        let _ = win.hide();
+        let _ = win.destroy();
+    }
+}
+
 #[tauri::command]
 pub fn open_settings_window(app: AppHandle) {
     if let Some(win) = app.get_webview_window("settings") {
-        crate::services::webview_memory_low(&win, false);
+        show_settings(&win);
+        return;
+    }
+    // Building a webview from the main thread (sync commands, tray clicks)
+    // can deadlock on Windows, so the first open builds it on its own thread.
+    std::thread::spawn(move || {
+        if let Some(win) = settings_window(&app) {
+            show_settings(&win);
+        }
+    });
+}
+
+fn show_settings(win: &tauri::WebviewWindow) {
+    {
         let _ = win.show();
         let _ = win.unminimize();
         let _ = win.set_focus();

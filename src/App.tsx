@@ -45,8 +45,12 @@ import {
 import { ShelfTypeIcon } from "./components/ShelfTypeIcon";
 import { WifiPanel } from "./components/WifiPanel";
 import { GoalPeek, GoalsPanel, overlapText } from "./components/GoalsPanel";
-import { createHoverIntent, hoverOpens } from "./hoverIntent";
+import { createHoverIntent, createLinger, hoverOpens } from "./hoverIntent";
 import { useGoals } from "./useGoals";
+import { DownloadsPanel, DownloadsPeek } from "./components/DownloadsPanel";
+import { isProtectedPage, sheetIsModal } from "./downloads";
+import { managerSize } from "./downloadsTable";
+import { useDownloads, useUpdateStatus } from "./useDownloads";
 import { LiveCountdown } from "./components/LiveCountdown";
 import {
 	activeGoal,
@@ -147,7 +151,7 @@ import {
 	Volume2,
 	VolumeX
 } from "lucide-react";
-import { ccKindSupported, has, isMac, type MacDisplay } from "./platform";
+import { ccKindSupported, has } from "./platform";
 import { DEFAULT_NOTCH_MODE, SETTING_KEYS, normalizeNotchMode } from "./settingsKeys";
 import {
 	chooseMedia,
@@ -167,8 +171,10 @@ import {
  *   Dragging files onto the notch also opens the shelf. Wheel/swipe switches
  *   between tool panels, including when a live activity occupies the pill.
  */
-type NotchPanel = "home" | "calendar" | "command-center";
-const NOTCH_PANELS: readonly NotchPanel[] = ["home", "calendar", "command-center"];
+type NotchPanel = "home" | "calendar" | "command-center" | "downloads";
+// Wheel, swipe and the arrow keys move through these in order. Downloads is
+// the DynIs download manager (DownloadsPanel).
+const NOTCH_PANELS: readonly NotchPanel[] = ["home", "calendar", "command-center", "downloads"];
 const asNotchPanel = (value: unknown): NotchPanel | null =>
 	NOTCH_PANELS.includes(value as NotchPanel) ? (value as NotchPanel) : null;
 
@@ -543,7 +549,8 @@ type BloomMode =
 	| "shelf"
 	| "wifi"
 	| "bluetooth"
-	| "goals";
+	| "goals"
+	| "downloads";
 
 /** Separates the goal's time from the compre countdown in the pill's value. */
 const GOAL_VALUE_SEP = " · ";
@@ -684,6 +691,22 @@ function App() {
 	const [isOpen, setIsOpen] = useState(false);
 	const isOpenRef = useRef(false);
 	isOpenRef.current = isOpen;
+	// Memory: open = WebView2 Normal at once; closed for 15 s = Low (trims caches).
+	const islandActiveSent = useRef<boolean | null>(null);
+	useEffect(() => {
+		if (getCurrentWebviewWindow().label !== "main") return;
+		const send = (active: boolean) => {
+			if (islandActiveSent.current === active) return;
+			islandActiveSent.current = active;
+			invoke("set_island_active", { active }).catch(() => {});
+		};
+		if (isOpen) {
+			send(true);
+			return;
+		}
+		const t = setTimeout(() => send(false), 15_000);
+		return () => clearTimeout(t);
+	}, [isOpen]);
 	const [isReady, setIsReady] = useState(false);
 	const [scale, setScale] = useState(() =>
 		parseFloat(localStorage.getItem("bloom-scale") || "1.0")
@@ -751,13 +774,7 @@ function App() {
 	const glassCanvasRef = useRef<HTMLCanvasElement>(null);
 	// Live blur runs faster while the island is in use.
 	const glassActiveRef = useRef(false);
-	// macOS with a notch: the Classic island wraps the real camera housing.
-	const [macDisplay, setMacDisplay] = useState<MacDisplay | null>(null);
-	useEffect(() => {
-		if (isMac) invoke<MacDisplay | null>("mac_display_info").then(setMacDisplay).catch(() => {});
-	}, []);
-	const wrapsNotch = !isPill && !!macDisplay?.has_notch && localStorage.getItem("bloom-notch-edge") !== "bottom";
-	const islandHeight = isPill ? ISLAND_HEIGHT : wrapsNotch ? Math.max(36, Math.round(macDisplay!.top_inset)) : 36;
+	const islandHeight = isPill ? ISLAND_HEIGHT : 36;
 	const [notchEdge, setNotchEdgeState] = useState<NotchEdge>(() =>
 		parseNotchEdge(localStorage.getItem("bloom-notch-edge"))
 	);
@@ -929,6 +946,9 @@ function App() {
 		() => localStorage.getItem("bloom-dock-enabled") !== "false"
 	);
 	const [isNotchHovered, setIsNotchHovered] = useState(false);
+	// A download sheet (New Download, video quality, yt-dlp consent) waits for an
+	// answer: the island stays on screen and clickable, even over full screen.
+	const [sheetModal, setSheetModal] = useState(false);
 
 	const [isEdgeHovered, setIsEdgeHovered] = useState(false);
 	const [isOverlapped, setIsOverlapped] = useState(false);
@@ -990,7 +1010,10 @@ function App() {
 			...measureElements([
 				[".activity-bubble", 16],
 				[".goal-card", 28],
-				[".status-tooltip", 28]
+				[".status-tooltip", 28],
+				// Sheets are drawn inside the pill; measured too, so a spring
+				// overshoot never leaves their edge outside the region.
+				[".dl-sheet", 4]
 			])
 		);
 		sendNotchRegion(wanted);
@@ -1010,6 +1033,7 @@ function App() {
 	const isAnyInteraction = isHovered || isNotchHovered || isEdgeHovered;
 	const isHidden =
 		!startupAnimating &&
+		!sheetModal &&
 		((notchMode === "smart" && isOverlapped && interactionState === "none") ||
 			(notchMode === "peek" && interactionState === "none" && !eventPeek));
 
@@ -1048,7 +1072,7 @@ function App() {
 					: bloomRef.current.getBoundingClientRect();
 				const rects = [
 					pillBox,
-					...[musicBubbleRef.current, shelfBubbleRef.current, bubbleRowRef.current]
+					...[musicBubbleRef.current, shelfBubbleRef.current, bubbleRowRef.current, document.querySelector(".dl-sheet")]
 						.filter((el): el is NonNullable<typeof el> => el !== null)
 						.map((el) => el.getBoundingClientRect())
 				];
@@ -1357,7 +1381,7 @@ function App() {
 		// the webview still thinks the pointer is inside the notch (it cannot
 		// receive the mouseleave once the window is click-through).
 		const unlistenNotchPointerLeft = listen("notch-pointer-left", () => {
-			releaseNotchHover();
+			leaveNotch();
 		});
 
 		return () => {
@@ -1772,7 +1796,18 @@ function App() {
 	// Shared hover-release, called on DOM hover end and when the backend
 	// reports the pointer left the (now click-through) notch window. Closes an
 	// open notch, remembering its panel, and returns to the resting mode.
+	// The open Downloads page waits 5 s after the pointer leaves before it
+	// closes, so its buttons are easy to reach; coming back cancels it.
+	const downloadsLinger = useMemo(() => createLinger(), []);
+	const leaveNotch = () => {
+		if (isOpenRef.current && bloomModeRef.current === "downloads") {
+			downloadsLinger.leave(releaseNotchHover);
+			return;
+		}
+		releaseNotchHover();
+	};
 	const releaseNotchHover = () => {
+		downloadsLinger.cancel();
 		// A view being typed into (a Wi-Fi password) keeps the notch open; the
 		// release happens once it lets go, if the pointer is still away.
 		if (notchPinnedRef.current) {
@@ -1799,7 +1834,8 @@ function App() {
 			prev === "shelf" ||
 			prev === "wifi" ||
 			prev === "bluetooth" ||
-			prev === "goals"
+			prev === "goals" ||
+			prev === "downloads"
 				? restingModeRef.current
 				: prev
 		);
@@ -1978,8 +2014,24 @@ function App() {
 			setIsDragHovering(false);
 			shelfDragActiveRef.current = false;
 			shelfSelfDropAtRef.current = Date.now();
-			const paths = event.payload.paths ?? [];
-			const text = event.payload.text;
+			// .torrent files and magnet links go to Downloads, not the shelf.
+			const dropped = event.payload.paths ?? [];
+			const torrents = dropped.filter((p) => /\.torrent$/i.test(p));
+			const paths = dropped.filter((p) => !/\.torrent$/i.test(p));
+			const raw = event.payload.text?.trim();
+			const magnet = raw && /^magnet:\?/i.test(raw) ? raw : null;
+			const text = magnet ? undefined : event.payload.text;
+			if (torrents.length > 0 || magnet) {
+				torrents.forEach((path) => invoke("dl_add_torrent_file", { path }).catch((e) => console.error("[dl] torrent drop:", e)));
+				if (magnet) invoke("dl_add_urls", { text: magnet, start: true, folder: null }).catch((e) => console.error("[dl] magnet drop:", e));
+				if (paths.length === 0 && !text) {
+					if (bloomModeRef.current === "shelf") {
+						setIsOpen(shelfPrevOpenRef.current);
+						setBloomMode(shelfPrevModeRef.current);
+					}
+					return;
+				}
+			}
 			console.info("[shelf] drop:", paths.length > 0 ? paths : text);
 			if (paths.length === 0 && !text) return;
 			if (paths.length > 0) addShelfItems(paths);
@@ -2295,7 +2347,7 @@ function App() {
 	};
 
 	// Expands the notch into a panel, or into an activity's own view.
-	const openNotch = (view: NotchPanel | "music" | "shelf" | "goals") => {
+	const openNotch = (view: NotchPanel | "music" | "shelf" | "goals" | "downloads") => {
 		if (bloomMode === "announcement") return;
 		setIsOpen(true);
 		setBloomMode(view);
@@ -3464,7 +3516,7 @@ function App() {
 			}
 		}
 	};
-	// macOS: only the controls it can run (see platform.ts).
+	// Only the controls for released features (see platform.ts).
 	const ccControls: Record<string, CcControl> = Object.fromEntries(
 		Object.entries(ccControlsAll).filter(([kind]) => ccKindSupported(kind))
 	);
@@ -3557,8 +3609,44 @@ function App() {
 				width: a.title.startsWith("Next:") ? 128 : 104,
 				content: null,
 				onClick: () => handleActivityClick(a),
-				onHover: () => goalCardIntent.enter(),
+				onHover: () => {
+					setPeekKind("goal");
+					goalCardIntent.enter();
+				},
 				onLeave: () => goalCardIntent.leave()
+			});
+			continue;
+		}
+		if (a.kind === "dyn-download") {
+			// DynIs Downloads: the ring with the overall percent, and how many
+			// downloads are running or waiting when there is more than one.
+			const count = Number(a.detail) || 1;
+			activityBubbles.push({
+				id: a.id,
+				kind: "downloads",
+				label: `${a.title}${a.value ? ` · ${a.value}` : ""}. Open Downloads`,
+				signal: a.signal,
+				progress: a.progress,
+				// Paused / failed downloads keep the bubble (so they can be found
+				// and resumed) but don't spin.
+				spinner: a.progress == null && a.signal === "transfer",
+				// Hovering shows the downloads card, like the goal card.
+				onHover: () => {
+					setPeekKind("downloads");
+					goalCardIntent.enter();
+				},
+				onLeave: () => goalCardIntent.leave(),
+				content: (
+					<>
+						{a.progress != null ? (
+							<span className="bubble-pct">{Math.floor(a.progress * 100)}</span>
+						) : (
+							<ActivityIcon icon={a.icon} size={13} />
+						)}
+						{count > 1 && <span className="bubble-badge">{count}</span>}
+					</>
+				),
+				onClick: () => handleActivityClick(a)
 			});
 			continue;
 		}
@@ -3601,7 +3689,7 @@ function App() {
 		let x = 0;
 		for (const b of visibleBubbles) {
 			const w = b.width ?? bubbleSize;
-			if (b.kind === "goal") {
+			if (b.kind === peekKind) {
 				// The row starts at the window's centre + half the pill + the shift.
 				const rowLeft = viewport.width / 2 + pillTargetWidth / 2 + bubbleShift + 8;
 				const want = rowLeft + x + w / 2 - GOAL_CARD_WIDTH / 2;
@@ -3626,14 +3714,67 @@ function App() {
 			keepCopy(a.action.slice(5));
 			return;
 		}
+		if (a.action === "video:grab") {
+			grabMedia();
+			return;
+		}
 		const panel = runActivityAction(a.action);
 		if (panel === "bluetooth" || panel === "wifi") {
 			openNotch("command-center");
 			setBloomMode(panel);
-		} else if (panel === "music" || panel === "shelf" || panel === "home" || panel === "calendar" || panel === "goals") {
+		} else if (panel === "music" || panel === "shelf" || panel === "home" || panel === "calendar" || panel === "goals" || panel === "downloads") {
 			openNotch(panel);
 		}
 	};
+
+	// ── DynIs Downloads and the update checker ──
+	const downloads = useDownloads();
+	const updates = useUpdateStatus();
+
+	// Video grabber: the download glyph on what a browser tab plays, and the
+	// optional "Download video" bubble (Settings → Downloads).
+	const [videoOffer, setVideoOffer] = useState(() => localStorage.getItem("bloom-dl-video-offer") !== "false");
+	const [videoBubble, setVideoBubble] = useState(() => localStorage.getItem("bloom-dl-video-bubble") === "true");
+	useSettingsSync({
+		"bloom-dl-video-offer": (v) => setVideoOffer(v !== false && v !== "false"),
+		"bloom-dl-video-bubble": (v) => setVideoBubble(v === true || v === "true")
+	});
+	const webPage = webActive ? browserMedia?.media?.pageUrl ?? null : null;
+	const grabbable = videoOffer && !!webPage && !isProtectedPage(webPage);
+	const grabMedia = () => {
+		if (!webPage) return;
+		downloads.videoGrab(webPage, browserMedia?.media?.title ?? null).catch(() => {});
+	};
+	const bubbledPageRef = useRef<string | null>(null);
+	const webPlaying = !!browserMedia?.media?.playing;
+	useEffect(() => {
+		if (!grabbable || !videoBubble || !webPlaying || !webPage || bubbledPageRef.current === webPage) return;
+		bubbledPageRef.current = webPage;
+		liftActivity({ id: "dynis-video", kind: "dyn-video-offer", priority: 3, signal: "transfer", icon: "download", title: "Download video", value: "Download", action: "video:grab" }, 8_000);
+	}, [grabbable, videoBubble, webPlaying, webPage]);
+	// The quality sheet opened (glyph, pasted page, the browser's button): show it.
+	const grabId = downloads.grab?.id ?? null;
+	const downloadsRef = useRef(downloads);
+	downloadsRef.current = downloads;
+	useEffect(() => {
+		if (!grabId || bloomModeRef.current === "announcement") return;
+		setIsOpen(true);
+		setBloomMode("downloads");
+		invoke("focus_island").catch(() => {});
+	}, [grabId]);
+
+	// A duplicate answered with "show the finished one": open the Downloads page.
+	useEffect(() => {
+		if (getCurrentWebviewWindow().label !== "main") return;
+		const un = listen<string>("dl-show", () => {
+			if (bloomModeRef.current === "announcement") return;
+			setIsOpen(true);
+			setBloomMode("downloads");
+		});
+		return () => {
+			un.then((f) => f()).catch(() => {});
+		};
+	}, []);
 
 	// ── Goals (personal build): the current block, exam countdown, reminders ──
 	const goals = useGoals();
@@ -3641,6 +3782,49 @@ function App() {
 	// bubble (or the card) is hovered. Hovering the pill never opens it.
 	const [goalCardOpen, setGoalCardOpen] = useState(false);
 	const goalCardIntent = useMemo(() => createHoverIntent(setGoalCardOpen), []);
+	// The same hover card shows the downloads when it grows out of their bubble.
+	const [peekKind, setPeekKind] = useState<"goal" | "downloads">("goal");
+	// A captured download waits in the island's "new download" sheet: open the
+	// Downloads page and take the keyboard (Enter / Esc) while it shows.
+	const waitingCount = downloads.snap.items.reduce((n, d) => n + (d.confirm ? 1 : 0), 0);
+	// The sheet shows for a new capture; set aside (closed, or a press outside
+	// the island) the captures wait as a notice on the page instead, so they
+	// never stand in front of the page or the video sheet.
+	const [sheetShown, setSheetShown] = useState(false);
+	const lastWaitingRef = useRef(0);
+	useEffect(() => {
+		if (waitingCount > lastWaitingRef.current && bloomModeRef.current !== "announcement") {
+			setSheetShown(true);
+			setIsOpen(true);
+			setBloomMode("downloads");
+			invoke("focus_island").catch(() => {});
+		}
+		if (waitingCount === 0) setSheetShown(false);
+		lastWaitingRef.current = waitingCount;
+	}, [waitingCount]);
+	const modalSheet = sheetIsModal(sheetShown ? waitingCount : 0, grabId);
+	// One torrent waiting: a taller sheet, for its file list.
+	const torrentSheet = waitingCount === 1 && downloads.snap.items.some((d) => d.confirm && d.torrent);
+	// A press outside the island sets the sheet aside: waiting captures are
+	// kept for later (paused in the list), a video sheet closes.
+	useEffect(() => {
+		if (getCurrentWebviewWindow().label !== "main") return;
+		const un = listen("island-press-outside", () => {
+			if (downloadsRef.current.grab) {
+				if (downloadsRef.current.grab.state !== "installing") downloadsRef.current.videoCancel().catch(() => {});
+			} else {
+				setSheetShown(false);
+				downloadsRef.current.confirmAll(false).catch(() => {});
+			}
+		});
+		return () => {
+			un.then((f) => f()).catch(() => {});
+		};
+	}, []);
+	useEffect(() => {
+		setSheetModal(modalSheet);
+		invoke("set_island_modal", { on: modalSheet }).catch(() => {});
+	}, [modalSheet]);
 	const [goalsNow, setGoalsNow] = useState(() => Date.now());
 	useEffect(() => {
 		if (windowLabel !== "main") return;
@@ -3750,7 +3934,7 @@ function App() {
 		if (!goalCardOpen) return;
 		let lastSeen = Date.now();
 		const watchdog = window.setInterval(() => {
-			if (document.querySelector(".goal-card:hover, .goal-bubble:hover")) lastSeen = Date.now();
+			if (document.querySelector(".goal-card:hover, .goal-bubble:hover, .dl-bubble:hover")) lastSeen = Date.now();
 			else if (Date.now() - lastSeen > 1500) goalCardIntent.closeNow();
 		}, 300);
 		const onKey = (e: KeyboardEvent) => {
@@ -3865,7 +4049,7 @@ function App() {
 	// mode. Left in "goals", the pill kept a narrow width under the full status
 	// row, and the goal preview (status-only) never opened.
 	useEffect(() => {
-		if (!isOpen && bloomMode === "goals") setBloomMode(restingModeRef.current);
+		if (!isOpen && (bloomMode === "goals" || bloomMode === "downloads")) setBloomMode(restingModeRef.current);
 	}, [isOpen, bloomMode]);
 
 	// Live timers in the goal pill: the block's time left (or time until the
@@ -3919,6 +4103,10 @@ function App() {
 	// Icon 13 + gap 3 + up to "100%" (tabular, ~30) + margin 8, plus breathing room from the clock.
 	const headsetWidth = headsetInPill && !isOpen ? (headsetInPill.value ? 64 : 24) : 0;
 
+	// The Downloads page grows to IDM's size (880 × 520) while it is open,
+	// kept inside the island's window; its sheets stay sheet-sized.
+	const managerBox = managerSize(viewport.width / (scale || 1), viewport.height / (scale || 1), ISLAND_GAP);
+
 	const getDynamicWidth = () => {
 		if (bloomMode === "announcement" && announcement && !announcementDismissed) return 380;
 		if (showLevelCapsule) return 300;
@@ -3929,6 +4117,7 @@ function App() {
 		if (isCalendarMode) return 480;
 		if (bloomMode === "shelf") return 380;
 		if (bloomMode === "goals" && isOpen) return 500;
+		if (bloomMode === "downloads" && isOpen) return modalSheet ? 500 : managerBox.width;
 		if (bloomMode === "command-center" && isOpen) return 350;
 		if (bloomMode === "wifi" || bloomMode === "bluetooth") return 350;
 		if (showMusicOnStatusHover) {
@@ -3978,6 +4167,7 @@ function App() {
 		if (bloomMode === "home") return isOpen ? (spotifyQueue && spotifyQueue.next.length > 0 ? 330 : 300) + (spotifyOn && isSpotifyActive(spotifyQueue, mediaInfo.title) ? 34 : 0) : islandHeight;
 		if (bloomMode === "search") return isOpen ? 300 : islandHeight;
 		if (bloomMode === "goals") return isOpen ? 420 : islandHeight;
+		if (bloomMode === "downloads") return isOpen ? (modalSheet ? (torrentSheet ? 540 : 400) : managerBox.height) : islandHeight;
 		if (bloomMode === "wifi" || bloomMode === "bluetooth") return 300;
 		if (bloomMode === "status") return islandHeight;
 		if (isMusicMode && isOpen) {
@@ -4012,9 +4202,7 @@ function App() {
 	// it into the edge it hangs from (hidden), positive is the startup drop-in.
 	// At rest the capsule floats ISLAND_GAP px off its edge, like a dynamic
 	// island, instead of merging into it.
-	// On a notched Mac the capsule floats just below the camera housing.
-	const macNotchDrop = isPill && macDisplay?.has_notch && notchEdge !== "bottom" ? Math.round(macDisplay.top_inset) : 0;
-	const pillInset = !isReady ? 250 : isVisible ? (isHidden ? -100 : isPill ? ISLAND_GAP + macNotchDrop : 0) : -150;
+	const pillInset = !isReady ? 250 : isVisible ? (isHidden ? -100 : isPill ? ISLAND_GAP : 0) : -150;
 	const baseWidth = !isReady
 		? 34
 		: isExpanded && isVisible && !isHidden
@@ -4023,8 +4211,7 @@ function App() {
 				? 39.1
 				: 30.6;
 	const baseHeight = !isReady ? 34 : getDynamicHeight();
-	// Never narrower than the notch plus room on both sides for its content.
-	const pillTargetWidth = wrapsNotch && isReady ? Math.max(baseWidth, macDisplay!.notch_width + 120) : baseWidth;
+	const pillTargetWidth = baseWidth;
 	const pillTargetHeight = baseHeight;
 	const pillOffset = edgeOffset(notchEdge, pillInset);
 	// One continuous shape: a true capsule (radius = half the height) when
@@ -4443,11 +4630,12 @@ function App() {
 					}}
 					onHoverStart={() => {
 						releaseDeferredRef.current = false;
+						downloadsLinger.cancel();
 						setIsHovered(true);
 						// Hovering the shelf cancels its post-drop auto-close.
 						if (bloomMode === "shelf") clearShelfCollapse();
 					}}
-					onHoverEnd={releaseNotchHover}
+					onHoverEnd={leaveNotch}
 					// Grow out of (and retract into) the edge the pill hangs from.
 					style={{ originY: notchEdge === "bottom" ? 1 : 0 }}
 					// Width, height, radius and position share one spring so the
@@ -5216,6 +5404,23 @@ function App() {
 									)}
 								</AnimatePresence>
 
+								{/* DynIs Downloads: notices, add links, the list */}
+								<AnimatePresence>
+									{bloomMode === "downloads" && isOpen && (
+										<motion.div
+											key="downloads-view"
+											className="downloads-view"
+											style={{ height: "100%", width: "100%", minWidth: 0, overflow: "hidden", borderRadius: "inherit" }}
+											initial={{ opacity: 0 }}
+											animate={{ opacity: 1 }}
+											exit={reduceMotion ? { opacity: 0 } : { opacity: 0, filter: "blur(4px)", transition: { duration: 0.1 } }}
+											transition={reduceMotion ? REDUCED_TRANSITION : ISLAND_SPRING}
+										>
+											<DownloadsPanel dl={downloads} update={updates} onPinChange={setNotchPinned} showSheet={sheetShown} onReview={() => setSheetShown(true)} />
+										</motion.div>
+									)}
+								</AnimatePresence>
+
 								{/* Wi-Fi networks, opened from the controls panel's Wi-Fi tile */}
 								<AnimatePresence>
 									{bloomMode === "wifi" && (
@@ -5344,6 +5549,7 @@ function App() {
 															}
 														: undefined
 												}
+												onDownloadMedia={grabbable ? grabMedia : null}
 												liked={spotifyActive && spotifyQueue?.current ? spotifyLiked : null}
 												onToggleLike={async () => {
 													const id = spotifyQueue?.current?.id;
@@ -5692,7 +5898,7 @@ function App() {
 								key={b.id}
 								layout
 								type="button"
-								className={`activity-bubble island-bubble sig-${b.signal ?? "none"}${b.kind === "goal" ? " goal-bubble" : ""}`}
+								className={`activity-bubble island-bubble sig-${b.signal ?? "none"}${b.kind === "goal" ? " goal-bubble" : b.kind === "downloads" ? " dl-bubble" : ""}`}
 								aria-label={b.label}
 								title={b.label}
 								// Splits off the pill like a drop, and merges back the same way.
@@ -5755,10 +5961,10 @@ function App() {
 					<AnimatePresence>
 						{goalCardOpen && goalCardLeftAt() !== null && (
 							<motion.div
-								key="goal-card"
-								className="goal-card"
+								key={`peek-${peekKind}`}
+								className={`goal-card${peekKind === "downloads" ? " dl-card" : ""}`}
 								role="group"
-								aria-label="Current goal"
+								aria-label={peekKind === "downloads" ? "Downloads" : "Current goal"}
 								style={{
 									left: goalCardLeftAt() ?? 0,
 									[notchEdge === "bottom" ? "bottom" : "top"]: bubbleSize + 8,
@@ -5773,15 +5979,26 @@ function App() {
 								onMouseLeave={() => goalCardIntent.leave()}
 								onAnimationComplete={() => reportNotchRect.current()}
 							>
-								<GoalPeek
-									goals={goals}
-									now={goalsNow}
-									onOpen={() => {
-										goalCardIntent.closeNow();
-										setIsHovered(true);
-										openNotch("goals");
-									}}
-								/>
+								{peekKind === "downloads" ? (
+									<DownloadsPeek
+										dl={downloads}
+										onOpen={() => {
+											goalCardIntent.closeNow();
+											setIsHovered(true);
+											openNotch("downloads");
+										}}
+									/>
+								) : (
+									<GoalPeek
+										goals={goals}
+										now={goalsNow}
+										onOpen={() => {
+											goalCardIntent.closeNow();
+											setIsHovered(true);
+											openNotch("goals");
+										}}
+									/>
+								)}
 							</motion.div>
 						)}
 					</AnimatePresence>

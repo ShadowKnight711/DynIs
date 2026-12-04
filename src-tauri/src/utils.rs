@@ -1380,6 +1380,49 @@ pub fn set_click_through(hwnd: HWND, ignore: bool) -> bool {
     }
 }
 
+/// Rebuilds a layered window's layer at the window's current size.
+///
+/// Windows keeps a layered window's layer at the size the window had when
+/// WS_EX_LAYERED was set, and mouse hit-testing follows that layer: after
+/// the window grows, the new part draws (the webview paints it) but clicks
+/// there fall through to whatever is behind, and no hand cursor shows. The
+/// notch window is made layered at its config size (420 px) and then grown
+/// to `notch_window_thickness`, which cut the bottom of tall panels (the
+/// New Download sheet's buttons) out of the clickable area. Clearing and
+/// setting the bit again makes Windows build a new layer at the current size.
+/// Returns whether the window was layered (and so was refreshed).
+pub fn refresh_layer(hwnd: HWND) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE,
+    };
+    unsafe {
+        let current = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+        let Some((without, with)) = relayer_styles(current) else {
+            return false;
+        };
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, without as isize);
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, with as isize);
+        true
+    }
+}
+
+/// The two styles `refresh_layer` writes: the layer dropped, then restored
+/// with every other bit (click-through included) kept. None when the window
+/// isn't layered.
+pub fn relayer_styles(style: u32) -> Option<(u32, u32)> {
+    use windows::Win32::UI::WindowsAndMessaging::WS_EX_LAYERED;
+    (style & WS_EX_LAYERED.0 != 0).then_some((style & !WS_EX_LAYERED.0, style))
+}
+
+/// Calls `refresh_layer` when a layered window's size changed since its layer
+/// was last built (`last` keeps width << 32 | height).
+pub fn refresh_layer_on_resize(hwnd: HWND, last: &std::sync::atomic::AtomicU64, width: u32, height: u32) {
+    let packed = ((width as u64) << 32) | height as u64;
+    if last.swap(packed, std::sync::atomic::Ordering::Relaxed) != packed && refresh_layer(hwnd) {
+        crate::diagnostics::record("window_layer", &format!("rebuilt at {width}x{height}"));
+    }
+}
+
 /// The extended style with WS_EX_LAYERED set and WS_EX_TRANSPARENT set only
 /// when ignoring input, every other bit kept.
 fn click_through_style(style: u32, ignore: bool) -> u32 {
@@ -1938,5 +1981,20 @@ mod tests {
     #[test]
     fn default_notch_mode_is_smart() {
         assert_eq!(super::DEFAULT_NOTCH_MODE, "smart");
+    }
+}
+
+#[cfg(test)]
+mod layer_tests {
+    use super::relayer_styles;
+    use windows::Win32::UI::WindowsAndMessaging::{WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TRANSPARENT};
+
+    #[test]
+    fn a_grown_window_gets_a_new_layer_with_its_click_through_kept() {
+        let interactive = WS_EX_LAYERED.0 | WS_EX_NOACTIVATE.0;
+        assert_eq!(relayer_styles(interactive), Some((WS_EX_NOACTIVATE.0, interactive)));
+        let through = interactive | WS_EX_TRANSPARENT.0;
+        assert_eq!(relayer_styles(through), Some((WS_EX_NOACTIVATE.0 | WS_EX_TRANSPARENT.0, through)));
+        assert_eq!(relayer_styles(WS_EX_NOACTIVATE.0), None);
     }
 }

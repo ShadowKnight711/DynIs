@@ -1,10 +1,10 @@
-# Bloom Settings Reference
+# DynIs Settings Reference
 
-All settings are stored in `settings.json` in the app config directory (`%APPDATA%/bloom/`). The file is a flat JSON object with `bloom-` prefixed keys. Bloom watches this file for external changes and applies them in real-time.
+All settings are stored in `settings.json` in the app config directory (`%APPDATA%\com.kevin.dynis\`). The file is a flat JSON object with `bloom-` prefixed keys. DynIs watches this file for external changes and applies them in real-time.
 
 ## Quick Start
 
-Edit `settings.json` with any text editor while Bloom is running. Changes are applied immediately — no restart required.
+Edit `settings.json` with any text editor while DynIs is running. Changes are applied immediately — no restart required.
 
 ```json
 {
@@ -20,7 +20,7 @@ Edit `settings.json` with any text editor while Bloom is running. Changes are ap
 
 | Key                                | Type                             | Default       | Description                                                                                                                                                                      |
 | ---------------------------------- | -------------------------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `bloom-dock-enabled`               | `"true"` / `"false"`             | `"true"`      | Show or hide the Bloom Dock (taskbar replacement).                                                                                                                               |
+| `bloom-dock-enabled`               | `"true"` / `"false"`             | `"true"`      | Show or hide the DynIs Dock (taskbar replacement).                                                                                                                               |
 | `bloom-dock-mode`                  | `"fixed"` / `"smart"` / `"peek"` | `"smart"`     | Dock visibility behavior. **fixed** = always visible as AppBar. **smart** = auto-hide when overlapped by fullscreen apps. **peek** = hidden until cursor approaches bottom edge. |
 | `bloom-dock-edge-delay`            | milliseconds `"0"`–`"2000"`      | `"200"`       | In smart/peek mode, how long the cursor must rest against the bottom screen edge before the dock appears. `"0"` reveals instantly.                                               |
 | `bloom-dock-preview-enabled`       | `"true"` / `"false"`             | `"true"`      | Show window thumbnail previews when hovering dock icons.                                                                                                                         |
@@ -63,6 +63,37 @@ Edit `settings.json` with any text editor while Bloom is running. Changes are ap
 | `bloom-notch-edge`       | `"top"` / `"bottom"` | `"top"` | Screen edge the island is attached to. Bottom sits just above the dock or taskbar. Applies live. Retired `"left"`/`"right"` values are treated as `"top"`. |
 | `bloom-notch-edge-delay` | milliseconds `"0"`–`"2000"`      | `"200"`   | In smart/peek mode, how long the cursor must rest against the top screen edge before the notch peeks. `"0"` reveals instantly. |
 
+### Downloads and updates (2.5, personal build)
+
+DynIs Downloads, the built-in download manager (Settings → Downloads). See `docs/DOWNLOADS.md` and `docs/UPDATES.md`. The download list itself is kept in `downloads.json` in the app data folder, not in settings.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `bloom-dl-connections` | `"1"`–`"16"` | `"8"` | Connections per download (Range requests, split on the fly). Servers without ranges always get one. |
+| `bloom-dl-max-active` | `"1"`–`"10"` | `"3"` | Downloads running at once; the rest wait in the queue. |
+| `bloom-dl-folder` | path | `""` | Where downloads are saved. Empty = the Windows Downloads folder. |
+| `bloom-dl-categories` | `"true"` / `"false"` | `"true"` | Sort into `Videos`, `Music`, `Compressed`, `Programs`, `Documents` subfolders of the folder above. |
+| `bloom-dl-speed-limit-on` | `"true"` / `"false"` | `"false"` | Global speed limit on or off. Each download can also have its own cap (kept in its record). |
+| `bloom-dl-speed-limit` | KB/s number string | `"1024"` | The global cap, for all downloads together. |
+| `bloom-dl-clipboard` | `"true"` / `"false"` | `"true"` | Copied links to files of a listed type show an island bubble "Download …?". Reads the clipboard text only (copies marked private are skipped). |
+| `bloom-dl-file-types` | space-separated extensions | built-in list | File types for copied links. `r0*` style patterns match `r00`, `r01`…  The extension has its own list in its options. |
+| `bloom-dl-takeover` | `"true"` / `"false"` | `"true"` | Accept downloads handed over by the browser extension (1.2+). Off = the browser keeps them. Links added by hand or "Download with DynIs" always work. |
+| `bloom-dl-sched-on` | `"true"` / `"false"` | `"false"` | Daily scheduler for the queue. |
+| `bloom-dl-sched-start` | `"HH:MM"` | `"02:00"` | Starts paused, waiting and failed downloads at this time. |
+| `bloom-dl-sched-stop` | `"HH:MM"` | `"07:00"` | Pauses running downloads at this time. |
+| `bloom-dl-ask` | `"true"` / `"false"` | `"true"` | Show the New Download sheet (Download Now / Later / Cancel) for each new download. Off = start at once. DynIs updates never ask. |
+| `bloom-dl-seed` | `"true"` / `"false"` | `"true"` | Keep sharing a torrent after it finishes, until the ratio below. |
+| `bloom-dl-seed-ratio` | number string, `0`–`100` | `"1.0"` | Upload ÷ download ratio at which a finished torrent stops sharing. |
+| `bloom-dl-torrent-upload-limit` | KB/s number string | `"0"` | Upload cap for all torrents. `0` = no limit. |
+| `bloom-dl-torrent-handler` | `"true"` / `"false"` | `"true"` | DynIs opens .torrent files and magnet links from Windows (HKCU registry, no admin). Turning it off removes only what DynIs wrote. |
+| `bloom-dl-category-folders` | JSON object, category → folder | `"{}"` | Folders saved with "Remember this path for … category" in the New Download sheet. A category without one saves to Downloads\<category> (or Downloads when categories are off). |
+| `bloom-dl-custom-categories` | JSON array of names | `"[]"` | Categories added with + in the New Download sheet, after the built-in ones. |
+| `bloom-dl-duplicate` | `"ask"` / `"number"` / `"overwrite"` / `"resume"` | `"ask"` | A link already in the list (or a file of that name already in the folder): ask with the Duplicate Download sheet, add it with a numbered name, add it and overwrite the file, or show / resume the existing download. |
+| `bloom-dl-video-offer` | `"true"` / `"false"` | `"true"` | Offer video and music downloads: the island's download arrow on web media and the extension's "Download Video with DynIs". |
+| `bloom-dl-video-bubble` | `"true"` / `"false"` | `"false"` | Lift a "Download this video?" bubble once per page when a video plays in the browser. |
+| `bloom-dl-video-quality` | `"best"` / `"1080"` / `"720"` / `"audio"` | `"best"` | The quality highlighted in the video sheet, so Enter picks it. |
+| `bloom-update-auto` | `"true"` / `"false"` | `"true"` | Check GitHub for a newer DynIs 30 s after start and every 6 hours. "Check Now" in Settings → About always works. Skip / Later choices are kept in `update.json` in the app data folder. |
+
 ### Weather
 
 | Key                              | Type                         | Default     | Description                                                                        |
@@ -85,14 +116,14 @@ Edit `settings.json` with any text editor while Bloom is running. Changes are ap
 | `bloom-music-compact-notch` | `"true"` / `"false"`              | `"true"` | Show compact music display (visualizer + artwork) in collapsed notch.                                    |
 | `bloom-notch-remember-panel` | `"true"` / `"false"` | `"true"` | Click opens the last-used panel when on; when off, click opens `bloom-notch-default-panel`. |
 | `bloom-notch-default-panel` | `"calendar"` / `"command-center"` | `"calendar"` | Fixed panel opened on click when panel memory is off. If calendar is disabled, Command Center opens instead. |
-| `bloom-notch-last-panel`    | `"calendar"` / `"command-center"` | (unset)  | Last panel the notch was left on, saved by Bloom while panel memory is on. |
+| `bloom-notch-last-panel`    | `"calendar"` / `"command-center"` | (unset)  | Last panel the notch was left on, saved by DynIs while panel memory is on. |
 | `bloom-notch-click-to-open` | `"true"` / `"false"` | (legacy) | Old setting read only when `bloom-notch-remember-panel` is absent; `"false"` now selects fixed-panel behavior. |
 
 ### Shelf
 
 | Key                   | Type                 | Default   | Description                                                                                                    |
 | --------------------- | -------------------- | --------- | -------------------------------------------------------------------------------------------------------------- |
-| `bloom-shelf-persist` | `"true"` / `"false"` | `"false"` | Keep notch shelf items across restarts. Off = items are cleared when Bloom closes. Max 10 items, newest first. |
+| `bloom-shelf-persist` | `"true"` / `"false"` | `"false"` | Keep notch shelf items across restarts. Off = items are cleared when DynIs closes. Max 10 items, newest first. |
 
 ### Music Appearance
 
@@ -108,9 +139,9 @@ Edit `settings.json` with any text editor while Bloom is running. Changes are ap
 
 | Key                                | Type                 | Default  | Description                                                              |
 | ---------------------------------- | -------------------- | -------- | ------------------------------------------------------------------------ |
-| `bloom-volume-overlay-enabled`     | `"true"` / `"false"` | `"true"` | Show Bloom volume HUD when volume changes (replaces native Windows OSD). |
+| `bloom-volume-overlay-enabled`     | `"true"` / `"false"` | `"true"` | Show DynIs volume HUD when volume changes (replaces native Windows OSD). |
 | `bloom-volume-edge-enabled`        | `"true"` / `"false"` | `"true"` | Trigger volume HUD by hovering the left screen edge.                     |
-| `bloom-brightness-overlay-enabled` | `"true"` / `"false"` | `"true"` | Show Bloom brightness HUD when brightness changes.                       |
+| `bloom-brightness-overlay-enabled` | `"true"` / `"false"` | `"true"` | Show DynIs brightness HUD when brightness changes.                       |
 | `bloom-brightness-edge-enabled`    | `"true"` / `"false"` | `"true"` | Trigger brightness HUD by hovering the right screen edge.                |
 
 ### Appearance
@@ -155,21 +186,21 @@ Example:
 
 ## Event System
 
-Bloom uses two Tauri events for settings synchronization:
+DynIs uses two Tauri events for settings synchronization:
 
 ### `settings-changed`
 
 - **Emitted by:** `save_setting` command (frontend or backend)
 - **Payload:** `{ "key": "bloom-...", "value": ... }`
-- **Purpose:** Broadcasts changes made through the Bloom UI to all windows
-- **Key format:** Bloom-prefixed keys as-is (e.g. `"bloom-dock-mode"`)
+- **Purpose:** Broadcasts changes made through the DynIs UI to all windows
+- **Key format:** `bloom-`-prefixed keys as-is (e.g. `"bloom-dock-mode"`)
 
 ### `settings-external-changed`
 
 - **Emitted by:** File watcher (detects external edits to `settings.json`)
 - **Payload:** `{ "key": "bloom-...", "value": ... }` or `{ "key": "bloom-...", "value": null }` for removed keys
 - **Purpose:** Broadcasts changes made by external editors (VS Code, notepad, scripts)
-- **Key format:** Bloom-prefixed keys as-is
+- **Key format:** `bloom-`-prefixed keys as-is
 - **Behavior:** Also syncs values to `localStorage` for instant frontend reads
 
 ### Flow
@@ -194,15 +225,15 @@ UI re-renders with new values
 
 ```powershell
 # PowerShell: switch dock to smart mode
-$json = Get-Content "$env:APPDATA\bloom\settings.json" | ConvertFrom-Json
+$json = Get-Content "$env:APPDATA\com.kevin.dynis\settings.json" | ConvertFrom-Json
 $json.'bloom-dock-mode' = 'smart'
-$json | ConvertTo-Json | Set-Content "$env:APPDATA\bloom\settings.json"
+$json | ConvertTo-Json | Set-Content "$env:APPDATA\com.kevin.dynis\settings.json"
 ```
 
 ```python
 # Python: disable dock
 import json, os
-path = os.path.join(os.environ['APPDATA'], 'bloom', 'settings.json')
+path = os.path.join(os.environ['APPDATA'], 'com.kevin.dynis', 'settings.json')
 with open(path) as f: settings = json.load(f)
 settings['bloom-dock-enabled'] = 'false'
 with open(path, 'w') as f: json.dump(settings, f)
@@ -214,7 +245,7 @@ with open(path, 'w') as f: json.dump(settings, f)
 - The `useSettingsSync` hook auto-converts `"true"` / `"false"` strings to booleans.
 - `auto-hide` mode values in `bloom-dock-mode` and `bloom-notch-mode` are legacy aliases for `smart` — they are mapped automatically.
 - Changing `bloom-scale` triggers AppBar re-registration to adjust reserved screen space.
-- Settings → General → Reset to Defaults removes every `bloom-` key from `settings.json` and `localStorage` (except the `bloom-first-run` / `bloom-app-version` lifecycle sentinels), then restarts Bloom. Pinned apps (`pinned_apps.json`) and uploaded icons (`custom_icons/`) are preserved.
+- Settings → General → Reset to Defaults removes every `bloom-` key from `settings.json` and `localStorage` (except the `bloom-first-run` / `bloom-app-version` lifecycle sentinels), then restarts DynIs. Pinned apps (`pinned_apps.json`) and uploaded icons (`custom_icons/`) are preserved.
 - `useSettingsSync` likewise mirrors every `settings-changed` value into `localStorage` before calling its handlers.
 
 ## Firefox: signing the downloads extension

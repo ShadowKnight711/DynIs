@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.5.0 (2026-12-04)
+- DynIs Downloads, a built-in download manager in the style of IDM: the browser extension hands downloads to DynIs, which downloads them in parallel parts with pause, resume, a queue, a schedule, categories and folders.
+- The New Download sheet: link, category, Save As, description, and the size and real file name looked up before you start ("Getting size…"). Start Download, Download Later or Cancel; several at once stack with Download All.
+- Every download is caught, small files and Google Drive PDFs included (no minimum size), and a middle-click on a magnet link is caught too.
+- Magnet links and .torrent files open in DynIs (Settings → Downloads → Open Torrents with DynIs, on by default).
+- Torrents and magnet links: like uTorrent, the sheet shows the folder and every file with its size before anything downloads, fetched from peers for a magnet. Tick the files you want, with Select All and Select None.
+- Video downloads with yt-dlp and ffmpeg, bundled with DynIs, so nothing has to be downloaded first. Grabbing a YouTube video from the browser lists every quality, like a pasted link (your browser sign-in is only used when a video needs it).
+- Speed: every download runs Unlimited by default. Type a number in its speed box to cap it, clear it for Unlimited.
+- The open Downloads page waits 5 seconds after the pointer leaves before it closes, so its buttons are easy to reach.
+- Fixes: the island no longer stops responding while Snipping Tool is open (only a real screen capture pauses it), and the sheet's buttons take clicks instead of passing them to the page behind.
+- Lighter: no logging on mouse movement, and a magnet's file-list search stops as soon as its sheet is answered.
+- Licences: yt-dlp (Unlicense) and FFmpeg (GPLv3 build from yt-dlp/FFmpeg-Builds) are bundled; Settings → About links their source.
+
 ## 2.1.3 (2026-12-04)
 - Goals: import your markdown study plans and the island keeps you on them, with timed study blocks, exams and quizzes, reminders, a live countdown, the Goals panel and a review of the day (Settings → Goals).
 - The goal card opens when you rest the pointer on the goal bubble, and closes shortly after you leave it, so brushing past doesn't open it.

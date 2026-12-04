@@ -8,8 +8,6 @@
 
 [![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue.svg)](LICENSE)
 ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?logo=windows&logoColor=white)
-![Linux](https://img.shields.io/badge/Linux-beta-FCC624?logo=linux&logoColor=black)
-![macOS](https://img.shields.io/badge/macOS-planned-lightgrey?logo=apple&logoColor=white)
 [![Latest release](https://img.shields.io/github/v/release/ShadowKnight711/DynIs?label=release)](https://github.com/ShadowKnight711/DynIs/releases/latest)
 
 [Download](https://github.com/ShadowKnight711/DynIs/releases/latest) · [Features](#features) · [Install](#install) · [Build from source](#build-from-source) · [FAQ](#faq)
@@ -71,19 +69,6 @@
 2. Run it. Windows SmartScreen may warn about an unsigned app: choose **More info → Run anyway**.
 3. Setup opens on first launch.
 
-### Linux (beta)
-
-Built for Zorin OS 18 and other GNOME desktops based on Ubuntu 24.04 or newer.
-
-- **.deb:** `sudo apt install ./DynIs_<version>_amd64.deb`
-- **AppImage:** `chmod +x DynIs_<version>_amd64.AppImage && ./DynIs_<version>_amd64.AppImage`
-
-See [Linux notes](docs/LINUX-BUILD.md) for what works on Linux, and why the Xorg session is recommended.
-
-### macOS
-
-Planned. The work in progress is described in [docs/MAC-BUILD.md](docs/MAC-BUILD.md).
-
 ### First-run setup
 
 DynIs walks you through it the first time it starts: the browser extension, Google Calendar, Spotify, Live Activities, and choosing Capsule or Classic with a material. Every step is optional, and you can open it again from **Settings → About**.
@@ -102,7 +87,7 @@ bun test               # frontend unit tests
 cd src-tauri && cargo test --locked   # Rust unit tests
 ```
 
-Linux builds and their system packages are covered in [docs/LINUX-BUILD.md](docs/LINUX-BUILD.md). The browser extension's Firefox copy is generated with `bun scripts/build-extension.mjs`.
+DynIs is Windows-only; `bun run tauri build` makes the NSIS and MSI installers. The browser extension's Firefox copy is generated with `bun scripts/build-extension.mjs`.
 
 ---
 
@@ -110,8 +95,7 @@ Linux builds and their system packages are covered in [docs/LINUX-BUILD.md](docs
 
 - [x] Spotify (2.1)
 - [x] Web media from the browser extension (2.1)
-- [x] Linux, Zorin OS first (2.1, beta)
-- [ ] macOS (planned)
+- [x] DynIs Downloads: torrents, the New Download sheet and video downloads (2.5)
 - [ ] Signed releases
 
 ---
@@ -134,13 +118,13 @@ It's installed with Developer mode for now (a few clicks, guided in setup). See 
 No. Everything stays on your PC. The only network requests are the ones you turn on: weather, Google Calendar and Spotify.
 
 **Where are my settings?**
-`%APPDATA%\com.kevin.dynis\settings.json` on Windows, `~/.config/com.kevin.dynis/settings.json` on Linux. Every key is documented in [SETTINGS.md](SETTINGS.md).
+`%APPDATA%\com.kevin.dynis\settings.json`. Every key is documented in [SETTINGS.md](SETTINGS.md).
 
 ---
 
 ## Credits
 
-**Made by Kevin** · Based on [Bloom](https://github.com/SehajveerSingh2005/bloom) by Sehajveer Singh.
+**Made by Kevin.**
 
 ## License
 

@@ -13,6 +13,8 @@ import {
 	GraduationCap,
 	Headphones,
 	LoaderCircle,
+	Pause,
+	RefreshCw,
 	Target,
 	Timer
 } from "lucide-react";
@@ -44,7 +46,18 @@ export interface Presentation {
 export const EMPTY_PRESENTATION: Presentation = { main: null, bubble: null, rest: [], lifting: false };
 
 /** Kinds that stay in the island while they last, not only as a short lift. */
-const PERSISTENT_KINDS = new Set(["download", "custom", "goal"]);
+const PERSISTENT_KINDS = new Set([
+	"download",
+	"custom",
+	"goal",
+	// DynIs Downloads: progress, a finished file, a copied link, the shut down
+	// countdown, and an available update.
+	"dyn-download",
+	"dyn-download-done",
+	"dyn-download-offer",
+	"dyn-download-countdown",
+	"dyn-update"
+]);
 
 /** Whether an activity should take the collapsed island right now. */
 export function showsInIsland(p: Presentation): boolean {
@@ -92,6 +105,10 @@ export function ActivityIcon({ icon, size = 15 }: { icon?: string | null; size?:
 			return <GraduationCap {...p} />;
 		case "goal-done":
 			return <CircleCheck {...p} />;
+		case "update":
+			return <RefreshCw {...p} />;
+		case "pause":
+			return <Pause {...p} />;
 		default:
 			return <Bell {...p} />;
 	}

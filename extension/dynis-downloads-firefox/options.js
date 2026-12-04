@@ -1,23 +1,46 @@
-// Grants or removes the optional "all sites" permission used by "Other Sites".
+// Options: the DynIs Downloads takeover (file types, smallest size, sites
+// to leave alone), and a note on media from other sites.
 const api = globalThis.browser || chrome;
-const ALL = { origins: ["<all_urls>"] };
-const button = document.getElementById("toggle");
-const status = document.getElementById("status");
+const T = globalThis.DynIsTakeover;
+const $ = (id) => document.getElementById(id);
 
-async function refresh() {
-	const granted = await api.permissions.contains(ALL);
-	button.textContent = granted ? "Stop Reading Other Sites" : "Allow Other Sites";
-	status.textContent = granted ? "Allowed." : "";
+function show(s) {
+	$("enabled").checked = s.enabled;
+	$("types").value = s.types;
+	$("minsize").value = String(s.minSizeKB);
+	$("exclusions").value = s.exclusions;
 }
 
-button.addEventListener("click", async () => {
-	try {
-		if (await api.permissions.contains(ALL)) await api.permissions.remove(ALL);
-		else await api.permissions.request(ALL);
-	} catch {
-		status.textContent = "The browser didn't allow it.";
-	}
-	refresh();
-});
+async function load() {
+	const v = await api.storage.local.get("takeover").catch(() => ({}));
+	show(T.normalize(v && v.takeover));
+}
 
-refresh();
+async function store(settings) {
+	const s = T.normalize(settings);
+	await api.storage.local.set({ takeover: s });
+	show(s);
+	$("saved").textContent = "Saved.";
+	setTimeout(() => ($("saved").textContent = ""), 2000);
+}
+
+$("save").addEventListener("click", () =>
+	store({
+		enabled: $("enabled").checked,
+		types: $("types").value,
+		minSizeKB: Number($("minsize").value),
+		exclusions: $("exclusions").value
+	})
+);
+$("enabled").addEventListener("change", () => $("save").click());
+$("reset").addEventListener("click", () => store(T.DEFAULTS));
+
+// "Other sites" media needs access to all sites, which 1.2 has for downloads.
+api.permissions
+	?.contains({ origins: ["<all_urls>"] })
+	.then((granted) => {
+		$("status").textContent = granted ? "" : "Allow this extension on all sites in the browser's extension settings.";
+	})
+	.catch(() => {});
+
+load();

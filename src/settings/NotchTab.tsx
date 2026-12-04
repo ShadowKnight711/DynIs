@@ -19,7 +19,8 @@ import { CalendarSettings } from "./CalendarSettings";
 import { SpotifySettings } from "./SpotifySettings";
 import { StatusWidgetConfig } from "../components/StatusWidgetConfig";
 import type { WidgetConfig } from "./types";
-import { has, isLinux } from "../platform";
+import { has } from "../platform";
+
 
 /** What each notch behaviour does, shown under "Notch Behavior". */
 export function notchBehaviorDesc(mode: string): string {
@@ -147,8 +148,7 @@ export function NotchTab({
 					</select>
 				</SettingRow>
 
-				{/* Linux never reserves screen space (Smart and Overlay only). */}
-				{(notchMode === "overlay" || notchMode === "fixed") && !isLinux && (
+				{(notchMode === "overlay" || notchMode === "fixed") && (
 					<SettingRow
 						icon={PanelTop}
 						label="Reserve Space (Windows Stay Below the Island)"
@@ -446,3 +446,4 @@ export function NotchTab({
 		</>
 	);
 }
+

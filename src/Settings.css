@@ -902,6 +902,18 @@ input:checked + .slider:before {
 	color: var(--bloom-text-muted, rgba(255, 255, 255, 0.55));
 }
 
+.about-licenses p {
+	margin: 0;
+	font-size: 12px;
+	line-height: 1.7;
+	color: var(--bloom-text-muted, rgba(255, 255, 255, 0.65));
+}
+
+.about-licenses .about-author {
+	font-size: 11.5px;
+	vertical-align: baseline;
+}
+
 .about-heart {
 	font-size: 11.5px;
 	line-height: 1;
@@ -1653,4 +1665,316 @@ input:checked + .slider:before {
 .ob-browser-pick button:focus-visible {
 	outline: 2px solid rgba(255, 255, 255, 0.6);
 	outline-offset: 1px;
+}
+
+/* Downloads (DynIs Downloads) */
+.dls-add {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.dls-links {
+	width: 100%;
+	min-height: 64px;
+	resize: vertical;
+	font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+	font-size: 11.5px;
+	line-height: 1.45;
+	box-sizing: border-box;
+}
+
+.dls-add-actions {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+}
+
+.dls-add-actions .setting-desc {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	min-width: 0;
+}
+
+.dls-list-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+
+.dls-head-actions,
+.dls-inline,
+.dls-row-actions {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	flex-shrink: 0;
+}
+
+.dls-head-actions .settings-button {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	text-transform: none;
+	letter-spacing: 0;
+}
+
+.dls-filter {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin: 0 0 8px;
+	flex-wrap: wrap;
+}
+
+.dls-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	height: 26px;
+	padding: 0 10px;
+	border: 0;
+	border-radius: 13px;
+	background: rgba(255, 255, 255, 0.06);
+	color: var(--bloom-text-muted, rgba(255, 255, 255, 0.6));
+	font: inherit;
+	font-size: 12px;
+	cursor: pointer;
+	transition: background 0.2s cubic-bezier(0.32, 0.72, 0, 1), color 0.2s cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.dls-chip span {
+	font-variant-numeric: tabular-nums;
+	opacity: 0.7;
+}
+
+.dls-chip:hover {
+	color: var(--bloom-text, #fff);
+}
+
+.dls-chip.active {
+	background: rgba(10, 132, 255, 0.22);
+	color: var(--bloom-text, #fff);
+}
+
+.dls-chip:focus-visible {
+	outline: 2px solid #0a84ff;
+	outline-offset: 1px;
+}
+
+.dls-search {
+	margin-left: auto;
+	width: 160px;
+}
+
+.dls-list {
+	max-height: 420px;
+	overflow-y: auto;
+}
+
+.dls-row {
+	position: relative;
+	gap: 8px;
+}
+
+.dls-row .setting-info {
+	min-width: 0;
+}
+
+.dls-row .setting-label,
+.dls-row .setting-desc {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.dls-row.st-failed .setting-desc {
+	color: #ff6961;
+}
+
+.dls-row .settings-icon-button:disabled {
+	opacity: 0.35;
+	cursor: default;
+}
+
+.dls-bar {
+	display: block;
+	height: 3px;
+	margin-top: 5px;
+	border-radius: 2px;
+	background: rgba(255, 255, 255, 0.12);
+	overflow: hidden;
+}
+
+.dls-bar > span {
+	display: block;
+	height: 100%;
+	background: #0a84ff;
+	transform-origin: left;
+	transition: transform 0.5s ease;
+}
+
+.dls-limit {
+	width: auto;
+	max-width: 96px;
+	font-size: 11.5px;
+}
+
+.dls-types {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	margin-top: 8px;
+}
+
+.dls-types .setting-label {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.settings-link {
+	border: 0;
+	padding: 0;
+	background: none;
+	color: #0a84ff;
+	font: inherit;
+	cursor: pointer;
+}
+
+.settings-link:hover {
+	text-decoration: underline;
+}
+
+.dls-update-notes {
+	max-height: 180px;
+	overflow-y: auto;
+	margin: 0;
+	white-space: pre-wrap;
+	font-size: 12px;
+	line-height: 1.5;
+	color: var(--bloom-text-muted, rgba(255, 255, 255, 0.7));
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.dls-chip,
+	.dls-bar > span {
+		transition: none;
+	}
+}
+
+/* Downloads list: the IDM-style part bar and the per-download limiter
+   (same markup as the island, see components/DownloadsPanel.tsx). */
+.dls-row .dl-seg {
+	position: relative;
+	display: block;
+	height: 5px;
+	margin-top: 6px;
+	border-radius: 3px;
+	background: rgba(255, 255, 255, 0.08);
+	overflow: hidden;
+}
+
+.dls-row .dl-seg-part {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	box-shadow: inset -1px 0 0 rgba(0, 0, 0, 0.55);
+}
+
+.dls-row .dl-seg-fill {
+	display: block;
+	height: 100%;
+	background: #0a84ff;
+	opacity: 0.75;
+	transform-origin: left;
+	transition: transform 0.45s cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.dls-row .dl-seg-part.active .dl-seg-fill {
+	opacity: 1;
+}
+
+.dls-row.st-paused .dl-seg-fill,
+.dls-row.st-queued .dl-seg-fill {
+	background: rgba(235, 235, 245, 0.45);
+}
+
+.dls-row.st-failed .dl-seg-fill {
+	background: #ff6961;
+}
+
+.dls-row .dl-limit {
+	display: inline-flex;
+	align-items: center;
+	height: 26px;
+	border-radius: 13px;
+	background: rgba(255, 255, 255, 0.06);
+}
+
+.dls-row .dl-limit.on {
+	background: rgba(10, 132, 255, 0.24);
+}
+
+.dls-row .dl-limit-toggle {
+	display: grid;
+	place-items: center;
+	width: 26px;
+	height: 26px;
+	padding: 0;
+	border: 0;
+	border-radius: 13px;
+	background: none;
+	color: var(--bloom-text-muted, rgba(255, 255, 255, 0.6));
+	cursor: pointer;
+}
+
+.dls-row .dl-limit.on .dl-limit-toggle {
+	color: var(--bloom-text, #fff);
+}
+
+.dls-row .dl-limit-input {
+	width: 48px;
+	height: 22px;
+	padding: 0 2px;
+	border: 0;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--bloom-text, #fff);
+	font: inherit;
+	font-size: 11.5px;
+	font-variant-numeric: tabular-nums;
+	text-align: right;
+}
+
+.dls-row .dl-limit-input:focus {
+	background: rgba(255, 255, 255, 0.1);
+	outline: none;
+}
+
+.dls-row .dl-limit-toggle:focus-visible,
+.dls-row .dl-limit-input:focus-visible {
+	outline: 2px solid #0a84ff;
+	outline-offset: 1px;
+}
+
+.dls-row .dl-limit-unit {
+	padding: 0 8px 0 3px;
+	font-size: 10px;
+	color: var(--bloom-text-muted, rgba(255, 255, 255, 0.6));
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.dls-row .dl-seg-fill {
+		transition: none;
+	}
+}
+
+.dls-num {
+	width: 64px;
+	text-align: right;
+	font-variant-numeric: tabular-nums;
 }

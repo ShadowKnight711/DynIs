@@ -87,3 +87,30 @@ export function hoverOpens(target: HoverTarget): "goal-card" | "music-player" | 
 	if (target === "album-art") return "music-player";
 	return null;
 }
+
+/** How long the open Downloads page stays after the pointer leaves it. */
+export const DOWNLOADS_LINGER_MS = 5_000;
+
+/**
+ * A grace period after the pointer leaves a surface: `leave(close)` closes it
+ * `ms` later unless the pointer comes back (`cancel`) first. The Downloads
+ * page uses it so its buttons can be reached without racing the close.
+ */
+export function createLinger(ms = DOWNLOADS_LINGER_MS, clock: IntentClock = windowClock) {
+	let timer: number | null = null;
+	const cancel = () => {
+		if (timer !== null) clock.clear(timer);
+		timer = null;
+	};
+	return {
+		leave(close: () => void) {
+			cancel();
+			timer = clock.set(() => {
+				timer = null;
+				close();
+			}, ms);
+		},
+		cancel,
+		pending: () => timer !== null
+	};
+}

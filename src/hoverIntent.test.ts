@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { createHoverIntent, hoverOpens, type IntentClock } from "./hoverIntent";
+import { createHoverIntent, createLinger, DOWNLOADS_LINGER_MS, hoverOpens, type IntentClock } from "./hoverIntent";
 
 /** A manual clock: timers fire only when the test advances time. */
 function fakeClock() {
@@ -101,5 +101,24 @@ describe("hover targets", () => {
 		intent.leave(); // ...and moved on to the clock
 		advance(1000);
 		expect(log).toEqual([]);
+	});
+});
+
+describe("Downloads page linger", () => {
+	test("stays open 5 s after the pointer leaves, and coming back keeps it", () => {
+		expect(DOWNLOADS_LINGER_MS).toBe(5_000);
+		const { clock, advance } = fakeClock();
+		const linger = createLinger(DOWNLOADS_LINGER_MS, clock);
+		let closed = 0;
+		linger.leave(() => closed++);
+		advance(4_000);
+		expect(closed).toBe(0);
+		linger.cancel(); // back over the page
+		advance(6_000);
+		expect(closed).toBe(0);
+		linger.leave(() => closed++);
+		advance(DOWNLOADS_LINGER_MS);
+		expect(closed).toBe(1);
+		expect(linger.pending()).toBe(false);
 	});
 });

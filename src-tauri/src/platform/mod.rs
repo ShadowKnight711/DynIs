@@ -10,15 +10,6 @@ mod windows_impl;
 #[cfg(windows)]
 pub use windows_impl::*;
 
-#[cfg(target_os = "macos")]
-mod macos_impl;
-#[cfg(target_os = "macos")]
-pub use macos_impl::*;
-
-#[cfg(target_os = "linux")]
-mod linux_impl;
-#[cfg(target_os = "linux")]
-pub use linux_impl::*;
 
 /// Which features this platform can offer. The UI hides anything not listed
 /// (setup steps, Settings rows, widgets, Control Center tiles).
@@ -38,24 +29,8 @@ pub fn platform_features() -> PlatformInfo {
             "app-volume", "lock", "screenshot", "calendar", "spotify",
         ],
     );
-    #[cfg(target_os = "macos")]
-    let (os, features) = (
-        "macos",
-        vec![
-            "media", "battery", "headphones", "downloads", "keep-awake", "snap", "clipboard", "stats",
-            "volume", "lock", "screenshot", "calendar", "spotify",
-        ],
-    );
     // Linux (2.1): no IDM, live blur, DynIs dock, Wi-Fi/Bluetooth panels or
     // per-app volume; the rest has a Linux backend (see crate::linux).
-    #[cfg(target_os = "linux")]
-    let (os, features) = (
-        "linux",
-        vec![
-            "media", "battery", "headphones", "notifications", "downloads", "keep-awake", "snap", "clipboard",
-            "stats", "volume", "brightness", "lock", "screenshot", "calendar", "spotify",
-        ],
-    );
     PlatformInfo { os, features }
 }
 
@@ -79,10 +54,6 @@ mod tests {
             for f in ["notifications", "idm", "live-blur", "dock", "brightness"] {
                 assert!(info.features.contains(&f), "{f}");
             }
-        }
-        #[cfg(target_os = "macos")]
-        for f in ["notifications", "idm", "live-blur", "dock", "brightness"] {
-            assert!(!info.features.contains(&f), "{f}");
         }
     }
 }

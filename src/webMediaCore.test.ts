@@ -224,10 +224,15 @@ describe("both browser builds", () => {
 		const f = JSON.parse(read("dynis-downloads-firefox/manifest.json"));
 		expect(f.version).toBe(c.version);
 		expect(f.browser_specific_settings.gecko.id).toBe("downloads@dynis.kevin");
-		// Content scripts only on the media sites; everything else is optional.
+		// The media script runs only on the media sites. Since 1.2 the extension
+		// has access to all sites for DynIs Downloads (the site's cookies for a
+		// download it hands over, and the Alt-click bypass); the only script on
+		// every page is link-watch.js, which reads nothing but an Alt click.
 		expect(c.content_scripts[0].matches.every((m: string) => /^https:\/\/(www|music|open|soundcloud)\./.test(m) || m === "https://soundcloud.com/*")).toBe(true);
-		expect(c.host_permissions).toBeUndefined();
-		expect(c.optional_host_permissions).toEqual(["<all_urls>"]);
+		expect(c.host_permissions).toEqual(["<all_urls>"]);
+		expect(f.host_permissions).toEqual(["<all_urls>"]);
+		const everywhere = c.content_scripts.filter((s: { matches: string[] }) => s.matches.includes("<all_urls>"));
+		expect(everywhere.map((s: { js: string[] }) => s.js)).toEqual([["link-watch.js"]]);
 	});
 });
 

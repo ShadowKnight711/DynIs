@@ -20,7 +20,7 @@ DynIs talks to Spotify with **your own** Spotify app, so there's no shared key a
 
 - **Free vs Premium:** reading (Up Next, likes, playlists) works on Spotify Free. Controlling playback from DynIs (skip, seek, shuffle, devices, play) needs Spotify Premium; that's Spotify's rule.
 - **Friends using your Client ID:** new Spotify apps are in *development mode*. Add each person's Spotify email under your app → **Settings → User Management**. Development mode allows only a small number of users.
-- **Disconnect:** Settings → Notch → Spotify → **Disconnect**. Your sign-in token is kept in Windows Credential Manager (or the Secret Service / GNOME Keyring on Linux) and is removed there.
+- **Disconnect:** Settings → Notch → Spotify → **Disconnect**. Your sign-in token is kept in Windows Credential Manager and is removed there.
 - DynIs only calls Spotify while the Spotify app is the player and the island is open.
 
 ## If something goes wrong

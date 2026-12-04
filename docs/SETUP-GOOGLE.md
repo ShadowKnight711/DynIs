@@ -10,7 +10,7 @@ DynIs reads your calendar (read-only) with **your own** Google Cloud OAuth clien
 4. **Credentials → Create credentials → OAuth client ID → Desktop app.**
 5. Paste the **Client ID** and **Client secret** into DynIs, then click **Connect** and approve in the browser.
 
-Google treats a desktop app's secret as non-confidential; it's stored in DynIs's settings on your PC. The sign-in token itself is kept in Windows Credential Manager (or the Secret Service on Linux).
+Google treats a desktop app's secret as non-confidential; it's stored in DynIs's settings on your PC. The sign-in token itself is kept in Windows Credential Manager.
 
 ## If something goes wrong
 

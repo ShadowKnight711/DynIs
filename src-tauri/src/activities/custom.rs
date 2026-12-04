@@ -27,19 +27,6 @@ pub fn folder() -> Option<PathBuf> {
     Some(PathBuf::from(base).join("com.kevin.dynis").join("activities"))
 }
 
-/// ~/.local/share/com.kevin.dynis/activities
-#[cfg(target_os = "linux")]
-pub fn folder() -> Option<PathBuf> {
-    Some(crate::native_host::linux_data_dir()?.join("activities"))
-}
-
-/// ~/Library/Application Support/com.kevin.dynis/activities
-#[cfg(target_os = "macos")]
-pub fn folder() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME")?;
-    Some(PathBuf::from(home).join("Library/Application Support/com.kevin.dynis/activities"))
-}
-
 fn to_activity(id: &str, f: FileActivity) -> (Activity, bool) {
     let state = f.state.unwrap_or_else(|| "running".into());
     let finished = state == "done" || state == "failed";

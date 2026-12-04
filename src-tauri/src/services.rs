@@ -762,8 +762,12 @@ pub fn setup_audio_visualization(app_handle: AppHandle) {
                     let fft = planner.plan_fft_forward(FFT_SIZE);
 
                     let mut last_device_check = std::time::Instant::now();
+                    let mut last_emit = std::time::Instant::now();
                     loop {
-                        std::thread::sleep(std::time::Duration::from_millis(32));
+                        // 30 fps while something plays; otherwise just keep the
+                        // loopback buffer (1 s) drained, four times a second.
+                        let playing = ANY_MEDIA_PLAYING.load(Ordering::Relaxed);
+                        std::thread::sleep(std::time::Duration::from_millis(if playing { 32 } else { 250 }));
 
                         if last_device_check.elapsed().as_secs() >= 2 {
                             last_device_check = std::time::Instant::now();
@@ -921,12 +925,19 @@ pub fn setup_audio_visualization(app_handle: AppHandle) {
                                             output[band_idx] = output[band_idx].clamp(0.18, 1.0);
                                             prev_values[band_idx] = output[band_idx];
                                         }
-                                        let _ = app_handle.emit(
-                                            "audio-visualization",
-                                            AudioVisualizationData {
-                                                frequencies: output.to_vec(),
-                                            },
-                                        );
+                                        // Only the island draws bars, and ~30 frames a
+                                        // second is all it shows: skip the other webviews
+                                        // and the extra FFT windows in between.
+                                        if last_emit.elapsed() >= std::time::Duration::from_millis(30) {
+                                            last_emit = std::time::Instant::now();
+                                            let _ = app_handle.emit_to(
+                                                "main",
+                                                "audio-visualization",
+                                                AudioVisualizationData {
+                                                    frequencies: output.to_vec(),
+                                                },
+                                            );
+                                        }
                                         buffer_pos = 0;
                                     }
                                 }
@@ -1402,7 +1413,10 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                         last_emitted_info = Some((current.title, current.artist, current.is_playing, current.has_media, art_str, current.position_ms, current.duration_ms));
                     }
                 }
-                std::thread::sleep(std::time::Duration::from_millis(64));
+                // Fast while playing (progress, play/pause); a new player or
+                // track still shows within a quarter second when idle.
+                let playing = ANY_MEDIA_PLAYING.load(Ordering::Relaxed);
+                std::thread::sleep(std::time::Duration::from_millis(if playing { 64 } else { 250 }));
             }
         }
     });
@@ -1576,8 +1590,15 @@ pub fn setup_system_worker(app_handle: AppHandle) -> Sender<SystemCommand> {
                         && (rect.right - rect.left) > 0
                         && (rect.bottom - rect.top) > 0;
 
+                    // Click-through overlays (GPU/recording HUDs, other apps'
+                    // full-screen layers) are never the app in use; treating one
+                    // as a full-screen app would make the island step aside.
+                    let is_input_transparent = (GetWindowLongW(hwnd, GWL_EXSTYLE) as u32
+                        & windows::Win32::UI::WindowsAndMessaging::WS_EX_TRANSPARENT.0)
+                        != 0;
                     if is_bloom
                         || is_popup_menu
+                        || is_input_transparent
                         || !is_visible
                         || is_iconic
                         || is_cloaked
@@ -2380,9 +2401,14 @@ unsafe extern "system" fn capture_ui_enum_proc(hwnd: HWND, lparam: LPARAM) -> BO
             {
                 let path = String::from_utf16_lossy(&buf[..len as usize]).to_lowercase();
                 let name = path.rsplit('\\').next().unwrap_or("");
-                if name == "snippingtool.exe"
-                    || name == "screenclippinghost.exe"
-                    || name == "screensketch.exe"
+                // The capture overlay (the dimmed screen you select on) is
+                // ScreenClippingHost, or a Snipping Tool window covering the
+                // screen. Snipping Tool's own small window left open after a
+                // screenshot is not a capture: counting it made the island
+                // click-through for as long as that window stayed open.
+                if name == "screenclippinghost.exe"
+                    || ((name == "snippingtool.exe" || name == "screensketch.exe")
+                        && window_covers_its_monitor(hwnd))
                 {
                     *found = true;
                 }
@@ -2404,6 +2430,35 @@ unsafe extern "system" fn capture_ui_enum_proc(hwnd: HWND, lparam: LPARAM) -> BO
     }
 
     BOOL(1)
+}
+
+/// Whether `hwnd` covers (almost) all of the monitor it is on, like a
+/// capture overlay does.
+unsafe fn window_covers_its_monitor(hwnd: HWND) -> bool {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+    let mut rect = RECT::default();
+    if GetWindowRect(hwnd, &mut rect).is_err() {
+        return false;
+    }
+    let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    if !GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut info).as_bool() {
+        return false;
+    }
+    covers_most_of(
+        (rect.left, rect.top, rect.right, rect.bottom),
+        (info.rcMonitor.left, info.rcMonitor.top, info.rcMonitor.right, info.rcMonitor.bottom),
+    )
+}
+
+/// True when `window` covers at least 90% of `monitor` in each direction.
+pub fn covers_most_of(window: (i32, i32, i32, i32), monitor: (i32, i32, i32, i32)) -> bool {
+    let w = (window.2.min(monitor.2) - window.0.max(monitor.0)).max(0) as i64;
+    let h = (window.3.min(monitor.3) - window.1.max(monitor.1)).max(0) as i64;
+    let mw = (monitor.2 - monitor.0).max(1) as i64;
+    let mh = (monitor.3 - monitor.1).max(1) as i64;
+    w * 10 >= mw * 9 && h * 10 >= mh * 9
 }
 
 fn is_capture_ui_present() -> bool {
@@ -2694,6 +2749,13 @@ fn top_edge_armed_for(
     false
 }
 
+/// Whether the island goes click-through for the foreground app: a
+/// full-screen app or capture overlay wins, unless a sheet waits for an
+/// answer (its clicks would otherwise land on the app behind it).
+pub fn island_steps_aside(foreground_fullscreen: bool, sheet_open: bool) -> bool {
+    foreground_fullscreen && !sheet_open
+}
+
 /// Hover + click-through state for the notch window. Shared by the mouse hook
 /// (on movement) and the top-edge watchdog (to finish a stationary dwell).
 fn update_main_interaction(
@@ -2702,7 +2764,9 @@ fn update_main_interaction(
     now: i64,
     fg_fs: bool,
 ) {
-    if fg_fs {
+    // An open sheet (New Download, video quality) must stay clickable even
+    // over a full-screen video, or its clicks land on the video behind it.
+    if island_steps_aside(fg_fs, crate::state::ISLAND_MODAL.load(Ordering::Relaxed)) {
         // Fullscreen foreground app or capture overlay: Bloom steps aside and
         // any pending top-edge dwell is dropped.
         MH_TOP_EDGE_ENTER_MS.store(0, Ordering::Relaxed);
@@ -3157,6 +3221,22 @@ unsafe extern "system" fn mouse_hook_proc(
             }
         }
     }
+    // A sheet waiting for an answer is set aside (kept for later) by a press
+    // anywhere outside the island, like clicking outside a popover.
+    if code >= 0
+        && (wparam.0 == WM_LBUTTONDOWN as usize || wparam.0 == WM_RBUTTONDOWN as usize)
+        && crate::state::ISLAND_MODAL.load(Ordering::Relaxed)
+    {
+        let point = (*(lparam.0 as *const MSLLHOOKSTRUCT)).pt;
+        let main = HWND(crate::state::MAIN_HWND.load(Ordering::Relaxed) as *mut _);
+        if !main.0.is_null() && !window_takes_press(main, point) {
+            if let Some(app) = WINDOW_CHANGE_APP_HANDLE.get().cloned() {
+                std::thread::spawn(move || {
+                    let _ = app.emit("island-press-outside", ());
+                });
+            }
+        }
+    }
     CallNextHookEx(None, code, wparam, lparam)
 }
 
@@ -3164,11 +3244,16 @@ unsafe extern "system" fn mouse_hook_proc(
 /// and the point is inside its window region. Such a press reaches the dock,
 /// which closes its menus itself.
 unsafe fn dock_takes_press(point: windows::Win32::Foundation::POINT) -> bool {
+    window_takes_press(HWND(DOCK_HWND.load(Ordering::Relaxed) as *mut _), point)
+}
+
+/// Whether `hwnd` takes a press at `point`: not click-through, and the point
+/// is inside its window region.
+unsafe fn window_takes_press(hwnd: HWND, point: windows::Win32::Foundation::POINT) -> bool {
     use windows::Win32::Foundation::RECT;
     use windows::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject, GetWindowRgn, PtInRegion};
     use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
 
-    let hwnd = HWND(DOCK_HWND.load(Ordering::Relaxed) as *mut _);
     if hwnd.0.is_null() || GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TRANSPARENT.0 != 0 {
         return false;
     }
@@ -3918,9 +4003,10 @@ pub fn notch_edge(app: &AppHandle) -> NotchEdge {
 }
 
 /// Depth of the island's window from its edge, in CSS px at `bloom_scale`.
-/// It must fit the tallest panel below or above the pill.
+/// It must fit the tallest panel below or above the pill: the Downloads page
+/// (520 high, IDM's size) plus the gap and its shadow.
 pub fn notch_window_thickness(_edge: NotchEdge, bloom_scale: f64) -> f64 {
-    420.0 * bloom_scale
+    548.0 * bloom_scale
 }
 
 /// A rectangle in physical screen pixels: (x, y, width, height).
@@ -4903,6 +4989,16 @@ fn recover_from_webview_failure(handle: &AppHandle) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_a_screen_covering_snipping_window_counts_as_a_capture() {
+        let monitor = (0, 0, 2560, 1600);
+        // Snipping Tool's small window left open after a screenshot.
+        assert!(!super::covers_most_of((596, 403, 1111, 640), monitor));
+        // The selection overlay over the whole screen.
+        assert!(super::covers_most_of((0, 0, 2560, 1600), monitor));
+        assert!(super::covers_most_of((-8, -8, 2568, 1608), monitor));
+    }
+
     use super::{
         is_helper_name, is_launchable_entry, is_primary_monitor, is_start_menu_process_path,
         appbar_request_rect, notch_mode_always_visible, notch_mode_reserves_work_area,
@@ -4914,6 +5010,15 @@ mod tests {
 
     fn inside(b: (i32, i32, i32, i32), p: (i32, i32)) -> bool {
         p.0 >= b.0 && p.0 <= b.2 && p.1 >= b.1 && p.1 <= b.3
+    }
+
+    #[test]
+    fn an_open_sheet_stays_clickable_over_full_screen() {
+        use super::island_steps_aside;
+        assert!(island_steps_aside(true, false));
+        assert!(!island_steps_aside(true, true));
+        assert!(!island_steps_aside(false, false));
+        assert!(!island_steps_aside(false, true));
     }
 
     #[test]

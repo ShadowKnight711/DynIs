@@ -2,10 +2,9 @@
 
 // Shared by every platform.
 mod activities;
-#[cfg(any(test, target_os = "macos", target_os = "linux"))]
-mod macparse;
-#[cfg(any(test, target_os = "linux"))]
-mod linuxparse;
+// DynIs Downloads (the built-in download manager) and the update checker.
+mod dl;
+mod updater;
 mod native_host;
 mod platform;
 mod types;
@@ -15,7 +14,7 @@ mod types;
 mod battery;
 #[cfg(windows)]
 mod bluetooth;
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(windows)]
 mod browser_media;
 #[cfg(windows)]
 mod commands;
@@ -44,13 +43,6 @@ mod wifi;
 #[cfg(windows)]
 mod window_region;
 
-// The macOS backend (2.1).
-#[cfg(target_os = "macos")]
-mod mac;
-
-// The Linux backend (2.1: Zorin OS, Ubuntu and other GNOME desktops).
-#[cfg(target_os = "linux")]
-mod linux;
 
 #[cfg(windows)]
 use std::sync::atomic::Ordering;
@@ -82,16 +74,6 @@ unsafe extern "system" fn ctrl_handler(ctrl_type: u32) -> BOOL {
     BOOL(0)
 }
 
-#[cfg(target_os = "macos")]
-fn main() {
-    mac::run();
-}
-
-#[cfg(target_os = "linux")]
-fn main() {
-    linux::run();
-}
-
 #[cfg(windows)]
 fn main() {
     // Started by Brave/Chrome/Edge as the "DynIs Downloads" native host: no UI.
@@ -99,6 +81,14 @@ fn main() {
     if native_host::is_host_invocation(&all_args) {
         native_host::run_host(&all_args);
         return;
+    }
+    // A .torrent file or magnet link opened with DynIs: queue it for the
+    // running DynIs (or the one starting now), then go on as usual.
+    let opened_with = all_args.get(1).map(String::as_str) == Some("--dl-open");
+    if opened_with {
+        if let Some(arg) = all_args.get(2) {
+            dl::handler::hand_over(arg);
+        }
     }
     let mut args = std::env::args_os();
     if args.nth(1).as_deref() == Some(std::ffi::OsStr::new("--taskbar-watchdog")) {
@@ -132,6 +122,13 @@ fn main() {
         let h_mutex = CreateMutexW(None, true, windows::core::PCWSTR(mutex_name.as_ptr())).ok();
         let err = GetLastError();
 
+        if err.0 == 183 && opened_with {
+            // Already running: it picks the torrent up from its inbox.
+            if let Some(h) = h_mutex {
+                let _ = CloseHandle(h);
+            }
+            return;
+        }
         if err.0 == 183 {
             // Another instance is already running — signal it to open settings
             if let Ok(h_event) = OpenEventW(
@@ -176,6 +173,9 @@ fn main() {
             platform::platform_info,
             hide_native_osd,
             open_settings_window,
+            close_settings_window,
+            set_island_active,
+            set_island_modal,
             open_wifi_settings,
             open_sound_settings,
             open_notification_center,
@@ -305,6 +305,46 @@ fn main() {
             native_host::open_firefox_extension_install,
             browser_media::browser_media_command,
             browser_media::browser_media_state,
+            dl::dl_snapshot,
+            dl::dl_add_urls,
+            dl::dl_pause,
+            dl::dl_resume,
+            dl::dl_pause_all,
+            dl::dl_resume_all,
+            dl::dl_remove,
+            dl::dl_clear_finished,
+            dl::dl_redownload,
+            dl::dl_move,
+            dl::dl_set_limit,
+            dl::dl_toggle_limit,
+            dl::dl_confirm,
+            dl::dl_resolve_duplicate,
+            dl::dl_start_queue,
+            dl::dl_stop_queue,
+            dl::dl_category_folder,
+            dl::dl_confirm_all,
+            dl::dl_discard,
+            dl::video::video_grab,
+            dl::video::video_state,
+            dl::video::video_cancel,
+            dl::video::video_tools_install,
+            dl::video::video_pick,
+            dl::dl_add_torrent_file,
+            dl::dl_torrent_select,
+            dl::handler::dl_set_torrent_handler,
+            dl::dl_open,
+            dl::dl_reveal,
+            dl::dl_open_folder,
+            dl::dl_set_after,
+            dl::dl_cancel_after,
+            dl::dl_offer_accept,
+            dl::dl_offer_dismiss,
+            updater::update_status,
+            updater::update_check,
+            updater::update_install,
+            updater::update_later,
+            updater::update_skip,
+            updater::update_open_page,
             goals::goals_read_plans,
             goals::goals_load,
             goals::goals_save,
@@ -336,6 +376,9 @@ fn main() {
             crate::utils::init_settings_cache(app.handle());
             // Web media from the browser extension (needs the settings cache).
             crate::browser_media::setup(app.handle().clone());
+            // DynIs Downloads and the update checker (need the settings cache).
+            dl::setup(app.handle().clone());
+            updater::setup(app.handle().clone());
             // Crash-recovery: if a previous session was force-killed while the native
             // taskbar was hidden, restore it now. Runs before the frontend re-hides it
             // (init_dock fires after a delay), so the flag must be removed first.
@@ -353,14 +396,10 @@ fn main() {
             // click-through bit directly. The worst a rebuild does is make the
             // window click-through until the next cursor update.
             let _ = window.set_ignore_cursor_events(true);
-            let dock_win = app.get_webview_window("dock").unwrap();
-            // Same for the dock window, which has a region too.
-            let _ = dock_win.set_ignore_cursor_events(true);
-            if !crate::utils::dock_enabled() {
-                crate::services::webview_memory_low(&dock_win, true);
-            }
-            if let Ok(hwnd) = dock_win.hwnd() {
-                DOCK_HWND.store(hwnd.0 as isize, Ordering::Relaxed);
+            // The dock's webview only exists while the dock is on (it is built
+            // the first time Settings turns it on).
+            if crate::utils::dock_enabled() {
+                crate::commands::ensure_dock(app.handle());
             }
 
             // Sync window rects initially and on event
@@ -373,23 +412,27 @@ fn main() {
                 }
             };
 
-            let dock_clone = dock_win.clone();
-            let update_dock_window_rect = move || {
-                if let (Ok(p), Ok(s)) = (dock_clone.outer_position(), dock_clone.outer_size()) {
-                    if let Ok(mut lock) = DOCK_WINDOW_RECT.lock() {
-                        *lock = Some((p, s));
-                    }
-                }
-            };
-
             update_main_rect();
-            update_dock_window_rect();
 
             let u_main = update_main_rect.clone();
             let handle_for_events = app.handle().clone();
+            // The window is made layered above at its config size, then sized
+            // to the island's thickness: rebuild the layer at every new size
+            // or the grown part takes no clicks (see utils::refresh_layer).
+            let main_layer_size = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+            if let (Ok(hwnd), Ok(size)) = (window.hwnd(), window.outer_size()) {
+                crate::state::MAIN_HWND.store(hwnd.0 as isize, std::sync::atomic::Ordering::Relaxed);
+                crate::utils::refresh_layer_on_resize(hwnd, &main_layer_size, size.width, size.height);
+            }
+            let main_for_layer = window.clone();
             window.on_window_event(move |e| match e {
                 tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
                     u_main();
+                    if let tauri::WindowEvent::Resized(size) = e {
+                        if let Ok(hwnd) = main_for_layer.hwnd() {
+                            crate::utils::refresh_layer_on_resize(hwnd, &main_layer_size, size.width, size.height);
+                        }
+                    }
                     sync_overlays(&handle_for_events);
                 }
                 tauri::WindowEvent::ScaleFactorChanged { .. } => {
@@ -411,33 +454,6 @@ fn main() {
                 _ => {}
             });
 
-            let u_dock = update_dock_window_rect.clone();
-            let dock_for_events = dock_win.clone();
-            let handle_for_dock_events = app.handle().clone();
-            dock_win.on_window_event(move |e| match e {
-                tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
-                    u_dock();
-                    sync_overlays(&handle_for_dock_events);
-                }
-                tauri::WindowEvent::ScaleFactorChanged { .. } => {
-                    let h = handle_for_dock_events.clone();
-                    if DOCK_APPBAR_REGISTERED.load(Ordering::Relaxed) {
-                        let w = dock_for_events.clone();
-                        tauri::async_runtime::spawn(async move {
-                            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-                            register_dock_appbar(w);
-                            sync_overlays(&h);
-                        });
-                    } else {
-                        sync_overlays(&h);
-                    }
-                }
-                tauri::WindowEvent::CloseRequested { api, .. } => {
-                    api.prevent_close();
-                    restore_taskbar_and_exit(&handle_for_dock_events);
-                }
-                _ => {}
-            });
 
             sync_overlays(app.handle());
 
@@ -450,12 +466,26 @@ fn main() {
                 let _ = ov_win.set_ignore_cursor_events(true);
                 let _ = ov_win.show();
                 let _ = ov_win.hide();
+                // Hidden between OSDs: trimmed caches (see set_island_active).
+                crate::services::webview_memory_low(&ov_win, true);
                 let overlay_handle = app.handle().clone();
-                ov_win.on_window_event(move |e| {
-                    if let tauri::WindowEvent::CloseRequested { api, .. } = e {
+                let ov_layer_size = std::sync::atomic::AtomicU64::new(0);
+                if let (Ok(hwnd), Ok(size)) = (ov_win.hwnd(), ov_win.outer_size()) {
+                    crate::utils::refresh_layer_on_resize(hwnd, &ov_layer_size, size.width, size.height);
+                }
+                let ov_for_layer = ov_win.clone();
+                ov_win.on_window_event(move |e| match e {
+                    tauri::WindowEvent::CloseRequested { api, .. } => {
                         api.prevent_close();
                         restore_taskbar_and_exit(&overlay_handle);
                     }
+                    // Same as the notch: a grown layered window needs a new layer.
+                    tauri::WindowEvent::Resized(size) => {
+                        if let Ok(hwnd) = ov_for_layer.hwnd() {
+                            crate::utils::refresh_layer_on_resize(hwnd, &ov_layer_size, size.width, size.height);
+                        }
+                    }
+                    _ => {}
                 });
             }
 
@@ -501,20 +531,6 @@ fn main() {
                 }
             }
 
-            if let Some(settings_win) = app.get_webview_window("settings") {
-                #[cfg(target_os = "windows")]
-                {
-                    let _ = window_vibrancy::apply_mica(&settings_win, None);
-                }
-                let win_clone = settings_win.clone();
-                settings_win.on_window_event(move |event| {
-                    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                        api.prevent_close();
-                        let _ = win_clone.hide();
-                        crate::services::webview_memory_low(&win_clone, true);
-                    }
-                });
-            }
             {
                 use tauri::menu::{Menu, MenuItem};
                 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};

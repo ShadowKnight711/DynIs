@@ -227,18 +227,6 @@ pub fn setup(app: &AppHandle) {
         glass::setup(app.clone());
         idm::setup(app.clone());
     }
-    #[cfg(target_os = "macos")]
-    {
-        custom::setup(app.clone());
-        downloads::setup(app.clone());
-        crate::mac::activities::setup(app.clone());
-    }
-    #[cfg(target_os = "linux")]
-    {
-        custom::setup(app.clone());
-        downloads::setup(app.clone());
-        crate::linux::activities::setup(app.clone());
-    }
 }
 
 #[cfg(test)]
