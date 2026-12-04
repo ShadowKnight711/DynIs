@@ -41,7 +41,10 @@ export function AboutTab({
 			<div className="about-header">
 				<img src="/bloom.png" className="about-logo" alt="DynIs Logo" draggable={false} />
 				<h1 className="about-title">DynIs</h1>
-				<p className="about-version">Version {appVersion}</p>
+				<p className="about-version">
+					Version {appVersion}
+					{import.meta.env.VITE_DYNIS_EDITION ? ` (${import.meta.env.VITE_DYNIS_EDITION})` : ""}
+				</p>
 				<p className="about-made-by">Made by Kevin</p>
 				<p className="about-credit">
 					Based on{" "}

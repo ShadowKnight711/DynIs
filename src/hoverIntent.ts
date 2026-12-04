@@ -1,0 +1,89 @@
+/**
+ * Hover intent for a hover-opened surface (the goal card): it opens only after
+ * the pointer rests on its trigger for `openMs` (brushing past does nothing),
+ * and closes `closeMs` after the pointer has left both the trigger and the
+ * surface, so moving from one to the other never closes it. `closeNow` is the
+ * safety exit (Esc, the window losing the pointer, the watchdog).
+ */
+export interface HoverIntent {
+	/** Pointer entered the trigger or the surface. */
+	enter(): void;
+	/** Pointer left the trigger or the surface. */
+	leave(): void;
+	/** Close at once and forget any pending open. */
+	closeNow(): void;
+	isOpen(): boolean;
+}
+
+export interface IntentClock {
+	set(fn: () => void, ms: number): number;
+	clear(id: number): void;
+}
+
+export const GOAL_CARD_OPEN_MS = 150;
+export const GOAL_CARD_CLOSE_MS = 250;
+
+const windowClock: IntentClock = {
+	set: (fn, ms) => window.setTimeout(fn, ms),
+	clear: (id) => window.clearTimeout(id)
+};
+
+export function createHoverIntent(
+	setOpen: (open: boolean) => void,
+	{ openMs = GOAL_CARD_OPEN_MS, closeMs = GOAL_CARD_CLOSE_MS } = {},
+	clock: IntentClock = windowClock
+): HoverIntent {
+	let open = false;
+	let openTimer: number | null = null;
+	let closeTimer: number | null = null;
+	const clearOpen = () => {
+		if (openTimer !== null) clock.clear(openTimer);
+		openTimer = null;
+	};
+	const clearClose = () => {
+		if (closeTimer !== null) clock.clear(closeTimer);
+		closeTimer = null;
+	};
+	return {
+		enter() {
+			clearClose();
+			if (open || openTimer !== null) return;
+			openTimer = clock.set(() => {
+				openTimer = null;
+				open = true;
+				setOpen(true);
+			}, openMs);
+		},
+		leave() {
+			clearOpen();
+			if (!open) return;
+			clearClose();
+			closeTimer = clock.set(() => {
+				closeTimer = null;
+				open = false;
+				setOpen(false);
+			}, closeMs);
+		},
+		closeNow() {
+			clearOpen();
+			clearClose();
+			if (open) {
+				open = false;
+				setOpen(false);
+			}
+		},
+		isOpen: () => open
+	};
+}
+
+/**
+ * What hovering each part of the collapsed island opens. Only the goal bubble
+ * and the spinning album art open something; the rest of the pill (waveform,
+ * clock, headphones, status widgets) keeps the normal hover view.
+ */
+export type HoverTarget = "pill" | "goal-bubble" | "album-art";
+export function hoverOpens(target: HoverTarget): "goal-card" | "music-player" | null {
+	if (target === "goal-bubble") return "goal-card";
+	if (target === "album-art") return "music-player";
+	return null;
+}

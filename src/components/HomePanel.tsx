@@ -26,6 +26,8 @@ import {
 import { ActivityIcon, type Activity } from "../activities";
 import { WidgetsPanel } from "./WidgetsPanel";
 import type { SpotifyDevice, SpotifyPlaylist, SpotifyQueue, SpotifyTrack } from "../spotify";
+import { LiveCountdown } from "./LiveCountdown";
+import { formatClock, formatCountdown } from "../goals";
 
 export interface HomeMedia {
 	hasMedia: boolean;
@@ -248,6 +250,9 @@ interface Props {
 	onToggleLike: () => void;
 	/** Jump to an up-next row of a web player (browser extension). */
 	onQueueJump?: (index: number) => void;
+	/** Today's study goals (personal build): progress and what's now or next. */
+	goalsCard?: { title: string; sub: string; percent: number; leftTo?: number | null; exam?: { label: string; at: number } | null } | null;
+	onOpenGoals?: () => void;
 	/** Keeps the island open while typing a to-do. */
 	onPinChange: (pinned: boolean) => void;
 	recentCopies: { id: string; preview: string; detail: string | null; image: boolean; files: string[] }[];
@@ -585,6 +590,25 @@ export function HomePanel(props: Props) {
 							);
 						})}
 					</div>
+
+					{props.goalsCard && (
+						<button type="button" className="home-goals" onClick={props.onOpenGoals} aria-label={`Goals: ${props.goalsCard.title}. ${props.goalsCard.sub}. Open Goals`}>
+							<ActivityIcon icon="goal" size={14} />
+							<span className="home-goals-text">
+								<span>
+									{props.goalsCard.title}
+									{props.goalsCard.leftTo != null && <LiveCountdown to={props.goalsCard.leftTo} format={formatClock} prefix=" · " suffix=" left" />}
+								</span>
+								<span>
+									{props.goalsCard.sub}
+									{props.goalsCard.exam && (
+										<LiveCountdown to={props.goalsCard.exam.at} format={formatCountdown} prefix={` · ${props.goalsCard.exam.label} compre `} />
+									)}
+								</span>
+							</span>
+							<span className="home-activity-value">{props.goalsCard.percent}%</span>
+						</button>
+					)}
 
 					{upcoming.length > 0 && (
 						<div className="home-activities" aria-label="Upcoming events">

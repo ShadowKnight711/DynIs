@@ -5,7 +5,7 @@ export interface WidgetConfig {
 	right: string[];
 }
 
-export type SettingsTab = "general" | "appearance" | "notch" | "browser" | "dock" | "overlays" | "about";
+export type SettingsTab = "general" | "appearance" | "notch" | "goals" | "browser" | "dock" | "overlays" | "about";
 
 export interface SettingRowProps {
 	icon: ComponentType<SVGProps<SVGSVGElement> & { size?: number; strokeWidth?: number }>;

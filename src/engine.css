@@ -1234,6 +1234,7 @@
 .cc-sheet,
 .cmd-results,
 .home-todo-list,
+.goals-list,
 .shelf-items-grid {
 	scrollbar-width: thin;
 	scrollbar-color: transparent transparent;
@@ -1243,6 +1244,7 @@
 .cc-sheet:hover,
 .cmd-results:hover,
 .home-todo-list:hover,
+.goals-list:hover,
 .shelf-items-grid:hover {
 	scrollbar-color: rgba(255, 255, 255, 0.3) transparent;
 }
@@ -1250,7 +1252,8 @@
 .command-center-content-minimal::-webkit-scrollbar,
 .cc-sheet::-webkit-scrollbar,
 .cmd-results::-webkit-scrollbar,
-.home-todo-list::-webkit-scrollbar {
+.home-todo-list::-webkit-scrollbar,
+.goals-list::-webkit-scrollbar {
 	width: 4px;
 	height: 4px;
 }
@@ -1274,7 +1277,9 @@
    nothing on the sides can cover its arrows. */
 .bloom.ink .main-row-inner {
 	display: grid;
-	grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+	/* Each side is at least as wide as its content, so widgets can never
+	   slide under the clock; the island grows to fit (statusFitWidth). */
+	grid-template-columns: minmax(max-content, 1fr) auto minmax(max-content, 1fr);
 	column-gap: 8px;
 }
 
@@ -1669,3 +1674,115 @@ button.home-queue-row:hover { background: rgba(255, 255, 255, 0.08); }
 .home-spotify-search { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px; border-radius: 8px; background: rgba(255, 255, 255, 0.08); color: var(--label-2); }
 .home-spotify-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--label); font: 12px var(--font-text); }
 .home-music:has(.home-spotify-list) { overflow-y: auto; }
+
+/* ═════ Goals (personal build) ═════ */
+.goals-panel { display: flex; flex-direction: column; gap: 8px; padding: 10px 14px 12px; height: 100%; min-height: 0; box-sizing: border-box; color: var(--label); font: var(--type-body); }
+.goals-empty { align-items: center; justify-content: center; text-align: center; color: var(--label-2); gap: 10px; }
+.goals-head { display: flex; align-items: center; gap: 4px; }
+.goals-day { flex: 1; display: flex; flex-direction: column; align-items: flex-start; min-width: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; padding: 2px 6px; border-radius: 8px; cursor: pointer; }
+.goals-day:hover { background: rgba(255, 255, 255, 0.06); }
+.goals-day-name { font: var(--type-title); font-weight: 600; }
+.goals-day-sub { font-size: 11px; color: var(--label-2); }
+.goals-ask { display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-radius: 12px; background: rgba(255, 255, 255, 0.08); }
+.goals-ask-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.goals-ask-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.goals-ask-sub { font-size: 11px; color: var(--label-2); }
+.goals-btn { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 9px; border: 0; border-radius: 8px; background: rgba(255, 255, 255, 0.1); color: var(--label); font: 12px var(--font-text); cursor: pointer; white-space: nowrap; }
+.goals-btn:hover { background: rgba(255, 255, 255, 0.16); }
+.goals-btn.ok { background: color-mix(in srgb, var(--signal-positive, #30d158) 28%, transparent); }
+.goals-btn.no { background: color-mix(in srgb, var(--signal-alert, #ff453a) 24%, transparent); }
+.goals-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding-right: 2px; }
+.goals-row { display: flex; align-items: center; gap: 8px; padding: 5px 6px; border-radius: 10px; min-width: 0; }
+.goals-row.live { background: rgba(255, 255, 255, 0.08); }
+.goals-row.done .goals-title { color: var(--label-2); text-decoration: line-through; text-decoration-color: rgba(255, 255, 255, 0.35); }
+.goals-row.not-done .goals-title { color: var(--signal-alert, #ff453a); }
+.goals-row.exam .goals-title, .goals-row.quiz .goals-title { color: var(--label); font-weight: 600; }
+.goals-time { width: 40px; flex-shrink: 0; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--label-2); }
+.goals-what { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.goals-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.goals-sub { font-size: 11px; color: var(--label-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.goals-ticks, .goals-move { display: flex; gap: 4px; flex-shrink: 0; }
+.goals-tick { width: 28px; height: 28px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.18); background: transparent; color: var(--label-2); display: grid; place-items: center; cursor: pointer; }
+.goals-tick:hover { background: rgba(255, 255, 255, 0.1); color: var(--label); }
+.goals-tick.ok.on { background: var(--signal-positive, #30d158); border-color: transparent; color: #000; }
+.goals-tick.no.on { background: var(--signal-alert, #ff453a); border-color: transparent; color: #fff; }
+.goals-tick:focus-visible, .goals-btn:focus-visible, .goals-day:focus-visible { outline: 2px solid var(--signal-focus, #bf5af2); outline-offset: 1px; }
+.goals-none { color: var(--label-2); font-size: 12px; padding: 8px 6px; }
+.goals-foot { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--label-2); }
+.home-goals { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border: 0; border-radius: 10px; background: rgba(255, 255, 255, 0.06); color: var(--label); font: 12px var(--font-text); text-align: left; cursor: pointer; }
+.home-goals:hover { background: rgba(255, 255, 255, 0.1); }
+.home-goals-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.home-goals-text span:last-child { font-size: 11px; color: var(--label-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.goals-topic { color: var(--label-2); font-weight: 400; }
+/* Goal + compre countdown in the pill */
+.activity-wing.goal-wing { display: inline-flex; align-items: center; gap: 8px; }
+.goal-compre { font: 500 11px/1.3 var(--font-text); font-variant-numeric: tabular-nums; padding: 1px 7px; border-radius: 999px; background: rgba(255, 255, 255, 0.1); color: var(--label-2); white-space: nowrap; }
+.goals-compre { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 999px; background: color-mix(in srgb, var(--signal-focus, #bf5af2) 18%, transparent); color: var(--signal-focus, #bf5af2); font-size: 11px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.goals-compre strong { margin-left: 4px; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* Design pass (2.1.3): goals use the Focus accent; green = done, red = incomplete. */
+.goals-sub, .goals-day-sub, .goals-foot, .goals-time, .home-goals-text, .goals-ask-sub { font-variant-numeric: tabular-nums; }
+.goals-row.live { box-shadow: inset 2px 0 0 var(--signal-focus, #bf5af2); }
+.home-goals:focus-visible, .goals-panel .home-icon-btn:focus-visible { outline: 2px solid var(--signal-focus, #bf5af2); outline-offset: 1px; }
+@media (prefers-contrast: more) { .goal-compre, .goals-sub, .goals-day-sub { color: rgba(235, 235, 245, 0.86); } .goals-tick { border-color: rgba(255, 255, 255, 0.4); } }
+
+/* Overflow fixes (2.1.3) */
+/* The Goals view never grows past the island: long topics truncate (full text in a tooltip). */
+.goals-panel { width: 100%; max-width: 100%; min-width: 0; overflow: hidden; background: rgba(10, 10, 12, 0.82); border-radius: inherit; }
+.goals-head { min-width: 0; }
+.goals-day { overflow: hidden; }
+.goals-day-name, .goals-day-sub { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.goals-compre { flex-shrink: 0; max-width: 46%; overflow: hidden; text-overflow: ellipsis; }
+.goals-ask { flex-wrap: wrap; min-width: 0; }
+.goals-ask-text { flex: 1 1 100%; }
+.goals-ask-title, .goals-ask-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.goals-list { min-width: 0; overflow-x: hidden; }
+.goals-row { min-width: 0; overflow: hidden; }
+.goals-what { overflow: hidden; }
+.goals-title { display: block; }
+.goals-ticks, .goals-move, .goals-row > .goals-btn { flex-shrink: 0; }
+/* The hovered status strip: groups keep their natural width so the island measures and fits them. */
+.passive-features-group, .pill-headset { flex-shrink: 0; }
+.pill-headset .label, .passive-features-group .label { white-space: nowrap; }
+
+/* Goal preview on hover (2.1.3) */
+.goal-peek { width: 100%; box-sizing: border-box; padding: 8px 14px 12px; display: flex; flex-direction: column; gap: 6px; color: var(--label); min-width: 0; overflow: hidden; cursor: pointer; }
+.goal-peek > * { flex-shrink: 0; }
+.goal-peek-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.goal-peek-title { flex: 1; min-width: 0; min-height: 28px; padding: 0; border: 0; background: none; color: inherit; text-align: left; cursor: pointer; font: 600 13px/1.25 var(--font-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-radius: 6px; }
+.goal-peek-title:focus-visible { outline: 2px solid var(--signal-focus, #bf5af2); outline-offset: 1px; }
+.pill-headset .label { font-variant-numeric: tabular-nums; }
+/* Before the album art in the music pill: never shrink, clip or sit under it. */
+.side-content.right > .pill-headset { flex-shrink: 0; min-width: max-content; overflow: visible; margin-right: 2px; position: relative; z-index: 1; }
+.goal-peek-topic { font-size: 12px; line-height: 1.35; color: var(--label-2); white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.goal-peek-bar { height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
+.goal-peek-bar > span { display: block; height: 100%; background: var(--signal-focus, #bf5af2); border-radius: 2px; }
+.goal-peek-meta { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 11px; color: var(--label-2); font-variant-numeric: tabular-nums; }
+.goal-peek-meta > span:first-child { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.goal-peek-actions { display: flex; gap: 6px; flex-shrink: 0; }
+/* Live timers: fixed-width digits, never wrap, so ticking never shifts the layout. */
+.live-countdown { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* In the status strip the headset badge keeps its full icon + %, never clipped. */
+.passive-features-group .pill-headset { min-width: max-content; overflow: visible; }
+
+/* Goal bubble: the ticking time left first, a small target icon beside it. */
+.bubble-timer { display: inline-flex; align-items: center; gap: 5px; padding: 0 12px; font: 600 13px/1 var(--font-text); font-variant-numeric: tabular-nums; color: var(--label); white-space: nowrap; }
+.bubble-timer svg { flex-shrink: 0; color: var(--signal-focus, #bf5af2); }
+
+/* ── Goal card: hover the goal bubble. A rounded card (22px, concentric with
+   the 8px buttons inside its 14px padding), opaque, fixed width. ── */
+.goal-card { position: absolute; box-sizing: border-box; border-radius: 22px; background: #0e0e10; border: 1px solid rgba(255, 255, 255, 0.09); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5); overflow: hidden; z-index: 3; color: var(--label); font: var(--type-body); }
+.goal-card .goal-peek { padding: 12px 14px 14px; gap: 8px; }
+.goal-peek-overlap { font-size: 11px; line-height: 1.3; color: var(--label-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+@media (prefers-contrast: more) { .goal-card { border-color: rgba(255, 255, 255, 0.35); } }
+
+/* ── Goals list: fixed row heights; long days scroll inside, with soft
+   edges. The header, the Done? card and the exam line stay put. ── */
+.goals-head, .goals-ask, .goals-foot { flex-shrink: 0; }
+.goals-list > .goals-row { flex-shrink: 0; min-height: 40px; box-sizing: border-box; }
+.goals-list { padding-top: 4px; padding-bottom: 8px; scroll-padding: 8px; overscroll-behavior: contain; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 8px, #000 calc(100% - 12px), transparent 100%); mask-image: linear-gradient(to bottom, transparent 0, #000 8px, #000 calc(100% - 12px), transparent 100%); }
+
+/* ── Music player: the headphones battery in its top row. ── */
+.expanded-music-container.has-headset { position: relative; padding-top: 22px; }
+.music-headset { position: absolute; top: 6px; right: 18px; margin: 0; min-width: max-content; overflow: visible; display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--label-2); z-index: 2; }

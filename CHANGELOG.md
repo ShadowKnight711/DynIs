@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.1.3 (2026-12-04)
+- Goals: import your markdown study plans and the island keeps you on them, with timed study blocks, exams and quizzes, reminders, a live countdown, the Goals panel and a review of the day (Settings → Goals).
+- The goal card opens when you rest the pointer on the goal bubble, and closes shortly after you leave it, so brushing past doesn't open it.
+
 ## 2.1.0 (2026-11-12)
 - Spotify: connect your own Spotify app (setup or Settings → Notch → Spotify) to get Up Next with artwork (click a song to skip to it), like and unlike, shuffle and repeat, seeking, choosing the device that plays, search (play now or add to the queue) and your playlists. Reading works on Spotify Free; controlling playback needs Premium. DynIs talks to Spotify only while Spotify is playing and the island is open.
 - A step-by-step Spotify guide in setup and Settings, with a Copy button for the Redirect URI and fixes for the usual errors. The Google Calendar guide lists its usual errors too.

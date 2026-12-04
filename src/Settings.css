@@ -1265,6 +1265,97 @@ input:checked + .slider:before {
 	justify-content: flex-end;
 }
 
+/* Goals (personal build) */
+.goals-settings-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+}
+
+.goals-settings-times {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	font-size: 12px;
+}
+
+.settings-input--time {
+	width: 92px;
+}
+
+.goals-settings-row {
+	position: relative;
+	gap: 6px;
+}
+
+.goals-settings-row.done .setting-label {
+	color: var(--bloom-text-muted, rgba(255, 255, 255, 0.6));
+	text-decoration: line-through;
+}
+
+.goals-settings-divider {
+	position: absolute;
+	left: 14px;
+	right: 14px;
+	bottom: 0;
+	height: 1px;
+	background: rgba(255, 255, 255, 0.06);
+}
+
+.settings-icon-button {
+	display: grid;
+	place-items: center;
+	width: 28px;
+	height: 28px;
+	border: 0;
+	border-radius: 8px;
+	background: transparent;
+	color: var(--bloom-text-muted, rgba(255, 255, 255, 0.6));
+	cursor: pointer;
+	flex-shrink: 0;
+}
+
+.settings-icon-button:hover {
+	background: rgba(255, 255, 255, 0.08);
+	color: var(--bloom-text, #fff);
+}
+
+.settings-icon-button:focus-visible {
+	outline: 2px solid #bf5af2;
+	outline-offset: 1px;
+}
+
+.goals-editor-grid {
+	display: grid;
+	grid-template-columns: repeat(3, 1fr);
+	gap: 8px;
+}
+
+.goals-editor-grid label {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	font-size: 11px;
+	color: var(--bloom-text-muted, rgba(255, 255, 255, 0.6));
+}
+
+.goals-editor-grid .settings-input,
+.goals-editor-grid .settings-select {
+	width: 100%;
+	box-sizing: border-box;
+}
+
+.goals-editor-wide {
+	grid-column: 1 / -1;
+}
+
+.goals-editor-actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: 8px;
+	margin-top: 10px;
+}
+
 .settings-input {
 	width: 220px;
 	height: 28px;

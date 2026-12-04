@@ -22,6 +22,8 @@ mod commands;
 #[cfg(windows)]
 mod diagnostics;
 #[cfg(windows)]
+mod goals;
+#[cfg(windows)]
 mod dock_extras;
 #[cfg(windows)]
 mod media_pick;
@@ -303,6 +305,10 @@ fn main() {
             native_host::open_firefox_extension_install,
             browser_media::browser_media_command,
             browser_media::browser_media_state,
+            goals::goals_read_plans,
+            goals::goals_load,
+            goals::goals_save,
+            goals::ui_layout_log,
             activities::glass::glass_capture,
             activities::google_calendar::google_connect,
             activities::google_calendar::google_sign_out,

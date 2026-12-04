@@ -44,6 +44,26 @@ import {
 } from "./notchEdge";
 import { ShelfTypeIcon } from "./components/ShelfTypeIcon";
 import { WifiPanel } from "./components/WifiPanel";
+import { GoalPeek, GoalsPanel, overlapText } from "./components/GoalsPanel";
+import { createHoverIntent, hoverOpens } from "./hoverIntent";
+import { useGoals } from "./useGoals";
+import { LiveCountdown } from "./components/LiveCountdown";
+import {
+	activeGoal,
+	daySummary,
+	dueNudges,
+	formatClock,
+	formatCountdown,
+	formatLeft,
+	goalTimes,
+	goalTitle,
+	localDate,
+	nextExam,
+	nextGoal,
+	timeRange,
+	topicName,
+	type Nudge
+} from "./goals";
 import { BluetoothPanel } from "./components/BluetoothPanel";
 import { HomePanel } from "./components/HomePanel";
 import { prefetchWeather } from "./components/widgetData";
@@ -96,6 +116,7 @@ import {
 	HardDrive,
 	ArrowUpDown,
 	BellRing,
+	Target,
 	Play,
 	Pause,
 	RotateCcw,
@@ -521,7 +542,34 @@ type BloomMode =
 	| "status"
 	| "shelf"
 	| "wifi"
-	| "bluetooth";
+	| "bluetooth"
+	| "goals";
+
+/** Separates the goal's time from the compre countdown in the pill's value. */
+const GOAL_VALUE_SEP = " · ";
+
+/** "M3 compre 8d 17h": the next exam, shown beside every goal. */
+function compreCountdown(file: { goals: import("./goals").Goal[] }, now: number): string | null {
+	const exam = nextGoal(file.goals.filter((g) => g.kind === "exam"), now);
+	return exam ? `${exam.subject} compre ${formatLeft(goalTimes(exam).start - now)}` : null;
+}
+
+// Goals reminders already shown (survives restarts; one per goal and kind).
+const GOALS_FIRED_KEY = "bloom-goals-fired";
+function loadGoalsFired(): Set<string> {
+	try {
+		return new Set(JSON.parse(localStorage.getItem(GOALS_FIRED_KEY) || "[]"));
+	} catch {
+		return new Set();
+	}
+}
+function saveGoalsFired(fired: Set<string>) {
+	try {
+		localStorage.setItem(GOALS_FIRED_KEY, JSON.stringify([...fired].slice(-600)));
+	} catch {
+		/* ignore */
+	}
+}
 
 // The shelf is a short-lived stash: one row, newest first, oldest evicted.
 const SHELF_MAX_ITEMS = 10;
@@ -941,6 +989,7 @@ function App() {
 		wanted.push(
 			...measureElements([
 				[".activity-bubble", 16],
+				[".goal-card", 28],
 				[".status-tooltip", 28]
 			])
 		);
@@ -1732,6 +1781,9 @@ function App() {
 		}
 		setIsHovered(false);
 		setIsNotchHovered(false);
+		// The goal card closes too (this also runs when the backend reports the
+		// pointer left the now click-through window, where no mouseleave arrives).
+		goalCardIntent.closeNow();
 		if (isOpenRef.current) {
 			const panel = asNotchPanel(bloomModeRef.current);
 			if (panel && rememberPanelEnabledRef.current) rememberPanelRef.current(panel);
@@ -1746,7 +1798,8 @@ function App() {
 			prev === "status" ||
 			prev === "shelf" ||
 			prev === "wifi" ||
-			prev === "bluetooth"
+			prev === "bluetooth" ||
+			prev === "goals"
 				? restingModeRef.current
 				: prev
 		);
@@ -2242,7 +2295,7 @@ function App() {
 	};
 
 	// Expands the notch into a panel, or into an activity's own view.
-	const openNotch = (view: NotchPanel | "music" | "shelf") => {
+	const openNotch = (view: NotchPanel | "music" | "shelf" | "goals") => {
 		if (bloomMode === "announcement") return;
 		setIsOpen(true);
 		setBloomMode(view);
@@ -2813,7 +2866,7 @@ function App() {
 	// shorter doesn't make the notch jitter. Layout widths are unaffected by
 	// the notch scale.
 	useLayoutEffect(() => {
-		if (!isHovered || bloomMode !== "status") {
+		if (!isHovered || isOpen || isMusicMode) {
 			if (statusFitWidth !== 0) setStatusFitWidth(0);
 			return;
 		}
@@ -2825,7 +2878,11 @@ function App() {
 		);
 		const clock = timeCenterRef.current?.offsetWidth ?? 0;
 		// The pill's 12px padding on each side, and a 10px gap to the clock.
-		const needed = Math.ceil(clock + 2 * (side + 10) + 24);
+		// Backstop: the row's own overflow (its columns are never narrower
+		// than their content, so anything wider shows up as scrollWidth).
+		const row = timeCenterRef.current?.parentElement;
+		const overflow = row ? row.scrollWidth - row.clientWidth : 0;
+		const needed = Math.ceil(Math.max(clock + 2 * (side + 10) + 24, (bloomRef.current?.offsetWidth ?? 0) + Math.max(0, overflow) * 2));
 		if (side > 0 && needed > statusFitWidth) setStatusFitWidth(needed);
 	});
 
@@ -3026,7 +3083,7 @@ function App() {
 						    would push into the time's arrows); open views list it anyway. */}
 						{headsetInPill && !isOpen && (
 							<span
-								className={`pill-headset sig-${headsetInPill.signal ?? "none"}`}
+								className={`pill-headset sig-${headsetInPill.signal ?? "none"}`} role="img"
 								title={`${headsetInPill.title}${headsetInPill.value ? ` · ${headsetInPill.value}` : ""}`}
 								aria-label={`${headsetInPill.title}${headsetInPill.value ? `, battery ${headsetInPill.value}` : ""}`}
 							>
@@ -3414,8 +3471,16 @@ function App() {
 
 	// The level capsule takes over the collapsed island while a level changes.
 	const showLevelCapsule = levelHud !== null && !isOpen && !isHovered;
+	// The goal never takes over the pill (it would hide the normal status
+	// view): it stays a detached timer bubble beside the pill (see the bubbles).
 	const showEngineActivity =
-		!showLevelCapsule && !isOpen && !isHovered && isVisible && presentation.lifting && showsInIsland(presentation);
+		!showLevelCapsule &&
+		!isOpen &&
+		!isHovered &&
+		isVisible &&
+		presentation.lifting &&
+		presentation.main?.kind !== "goal" &&
+		showsInIsland(presentation);
 	const allActivities: Activity[] = [presentation.main, presentation.bubble, ...presentation.rest].filter(
 		(a): a is Activity => !!a
 	);
@@ -3429,6 +3494,11 @@ function App() {
 		spinner?: boolean;
 		content: React.ReactNode;
 		onClick: () => void;
+		/** Wider than a circle (the goal timer capsule). */
+		width?: number;
+		kind?: string;
+		onHover?: () => void;
+		onLeave?: () => void;
 	}
 	// Bubbles merge into the pill while it's hovered (it grows over their spot);
 	// otherwise the pill and a bubble would chase the cursor back and forth.
@@ -3476,6 +3546,22 @@ function App() {
 		if (!bubblesAllowed || !showsAsBubble(a)) continue;
 		// The lift currently in the pill isn't also a bubble.
 		if (showEngineActivity && presentation.main?.id === a.id) continue;
+		if (a.kind === "goal") {
+			// The goal: a ticking timer with a small target icon beside it (no
+			// ring). Hovering opens the goal preview; a click opens Goals.
+			activityBubbles.push({
+				id: a.id,
+				kind: "goal",
+				label: `${a.title}${a.value ? ` · ${a.value}` : ""}. Open Goals`,
+				signal: a.signal,
+				width: a.title.startsWith("Next:") ? 128 : 104,
+				content: null,
+				onClick: () => handleActivityClick(a),
+				onHover: () => goalCardIntent.enter(),
+				onLeave: () => goalCardIntent.leave()
+			});
+			continue;
+		}
 		activityBubbles.push({
 			id: a.id,
 			label: `${a.title}${a.value ? ` · ${a.value}` : ""}`,
@@ -3507,7 +3593,25 @@ function App() {
 	}
 	// Bubbles are circles as tall as the collapsed pill, 8px apart.
 	const bubbleSize = islandHeight;
-	const bubbleShift = visibleBubbles.length > 0 ? -(visibleBubbles.length * (bubbleSize + 8)) / 2 : 0;
+	const bubbleShift =
+		visibleBubbles.length > 0 ? -visibleBubbles.reduce((sum, b) => sum + (b.width ?? bubbleSize) + 8, 0) / 2 : 0;
+	const GOAL_CARD_WIDTH = 360;
+	// A function: the pill's target width is computed further down.
+	const goalCardLeftAt = (): number | null => {
+		let x = 0;
+		for (const b of visibleBubbles) {
+			const w = b.width ?? bubbleSize;
+			if (b.kind === "goal") {
+				// The row starts at the window's centre + half the pill + the shift.
+				const rowLeft = viewport.width / 2 + pillTargetWidth / 2 + bubbleShift + 8;
+				const want = rowLeft + x + w / 2 - GOAL_CARD_WIDTH / 2;
+				const clamped = Math.max(8, Math.min(want, viewport.width - GOAL_CARD_WIDTH - 8));
+				return clamped - rowLeft;
+			}
+			x += w + 8;
+		}
+		return null;
+	};
 	const keepCopy = (id: string) => {
 		const copy = recentCopies.find((c) => c.id === id);
 		if (!copy) return;
@@ -3526,10 +3630,281 @@ function App() {
 		if (panel === "bluetooth" || panel === "wifi") {
 			openNotch("command-center");
 			setBloomMode(panel);
-		} else if (panel === "music" || panel === "shelf" || panel === "home" || panel === "calendar") {
+		} else if (panel === "music" || panel === "shelf" || panel === "home" || panel === "calendar" || panel === "goals") {
 			openNotch(panel);
 		}
 	};
+
+	// ── Goals (personal build): the current block, exam countdown, reminders ──
+	const goals = useGoals();
+	// The goal card: a rounded card that grows out of the goal bubble while the
+	// bubble (or the card) is hovered. Hovering the pill never opens it.
+	const [goalCardOpen, setGoalCardOpen] = useState(false);
+	const goalCardIntent = useMemo(() => createHoverIntent(setGoalCardOpen), []);
+	const [goalsNow, setGoalsNow] = useState(() => Date.now());
+	useEffect(() => {
+		if (windowLabel !== "main") return;
+		const t = setInterval(() => setGoalsNow(Date.now()), 20_000);
+		return () => clearInterval(t);
+	}, [windowLabel]);
+	useEffect(() => {
+		if (windowLabel !== "main" || !goals.loaded) return;
+		const file = goals.file;
+		const now = Date.now();
+		if (file.goals.length === 0) {
+			endActivity("goal-now");
+			return;
+		}
+		// The block running now (subject · topic, time left) with the next
+		// compre's countdown beside it; between blocks, the next goal.
+		// Finished early: the next goal takes over at once (see activeGoal).
+		const active = activeGoal(file, now);
+		const cur = active?.goal ?? null;
+		const compre = compreCountdown(file, now);
+		if (cur && active) {
+			const t = { start: Math.min(goalTimes(cur, file).start, now), end: active.end };
+			const overlap = file.extended[cur.id] ? overlapText(file, cur) : null;
+			upsertActivity({
+				id: "goal-now",
+				kind: "goal",
+				priority: 2,
+				signal: "focus",
+				icon: "goal",
+				title: goalTitle(cur),
+				value: [`${formatLeft(t.end - now)} left`, compre].filter(Boolean).join(GOAL_VALUE_SEP),
+				detail: overlap ?? [timeRange(cur, file), topicName(cur)].filter(Boolean).join(" · "),
+				progress: Math.min(1, Math.max(0, (now - t.start) / Math.max(1, t.end - t.start))),
+				action: "panel:goals"
+			});
+		} else {
+			const next = nextGoal(file.goals.filter((g) => g.kind !== "exam" && g.kind !== "quiz"), now);
+			const exam = nextExam(file.goals, now);
+			if (next || compre) {
+				upsertActivity({
+					id: "goal-now",
+					kind: "goal",
+					priority: 1,
+					signal: "focus",
+					icon: next ? "goal" : "exam",
+					title: next ? `Next: ${goalTitle(next)} at ${next.start}` : (exam ? goalTitle(exam) : "Compre"),
+					value: [next ? `in ${formatLeft(goalTimes(next).start - now)}` : null, compre].filter(Boolean).join(GOAL_VALUE_SEP),
+					detail: next ? [timeRange(next), topicName(next)].filter(Boolean).join(" · ") : null,
+					progress: null,
+					action: "panel:goals"
+				});
+			} else {
+				endActivity("goal-now");
+			}
+		}
+		// Gentle reminders: each one once, never taking focus.
+		const fired = loadGoalsFired();
+		const due = dueNudges(file, now, fired, goals.nudges);
+		for (const n of due) {
+			fired.add(n.key);
+			liftGoalNudge(n, file, now);
+		}
+		if (due.length) saveGoalsFired(fired);
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [goalsNow, goals.file, goals.loaded, goals.nudges, windowLabel]);
+
+	function liftGoalNudge(n: Nudge, file: typeof goals.file, now: number) {
+		if (n.type === "day-review") {
+			const s = daySummary(file, n.date, now);
+			const review = {
+				id: "goal-review",
+				kind: "goal-review",
+				priority: 3,
+				// Green only when everything is done; otherwise the goals accent.
+				signal: (s.total > 0 && s.done === s.total ? "positive" : "focus") as "positive" | "focus",
+				icon: "goal-done",
+				title: `Day review: ${s.done} of ${s.total} done`,
+				value: `${s.percent}%`,
+				detail: s.notDone.length ? `${s.notDone.length} incomplete. Click to review.` : "Everything done today",
+				progress: s.percent / 100,
+				action: "panel:goals"
+			};
+			liftActivity(review, 15_000);
+			return;
+		}
+		const g = n.goal;
+		const topic = topicName(g, 48);
+		const base = { kind: "goal-nudge", priority: 4, action: "panel:goals", progress: null } as const;
+		if (n.type === "up-next") {
+			liftActivity({ ...base, id: "goal-nudge", signal: "focus", icon: "goal", title: `Up next: ${goalTitle(g)} at ${g.start}`, value: null, detail: topic || null }, 7000);
+		} else if (n.type === "started") {
+			liftActivity({ ...base, id: "goal-nudge", signal: "focus", icon: "goal", title: `Now: ${goalTitle(g)}`, value: `until ${g.end}`, detail: topic || null }, 6000);
+		} else if (n.type === "ask-done") {
+			liftActivity(
+				{ ...base, id: "goal-nudge", signal: "focus", icon: "goal-done", title: `Done? ${goalTitle(g)}`, value: null, detail: "Click to answer: Done, Not Done or +30 Min" },
+				12_000
+			);
+		} else if (n.type === "exam-soon") {
+			liftActivity({ ...base, id: "goal-nudge", signal: "focus", icon: "exam", title: `${goalTitle(g)} in 1 hour`, value: g.start, detail: g.text }, 10_000);
+		}
+	}
+
+	// Stuck-proofing for the goal card: Esc, the window losing focus, and a
+	// watchdog that closes it once neither the bubble nor the card has been
+	// under the pointer for 1.5s (a missed mouseleave can't leave it open).
+	useEffect(() => {
+		if (!goalCardOpen) return;
+		let lastSeen = Date.now();
+		const watchdog = window.setInterval(() => {
+			if (document.querySelector(".goal-card:hover, .goal-bubble:hover")) lastSeen = Date.now();
+			else if (Date.now() - lastSeen > 1500) goalCardIntent.closeNow();
+		}, 300);
+		const onKey = (e: KeyboardEvent) => {
+			if (e.key === "Escape") goalCardIntent.closeNow();
+		};
+		const onBlur = () => goalCardIntent.closeNow();
+		window.addEventListener("keydown", onKey);
+		window.addEventListener("blur", onBlur);
+		return () => {
+			window.clearInterval(watchdog);
+			window.removeEventListener("keydown", onKey);
+			window.removeEventListener("blur", onBlur);
+		};
+	}, [goalCardOpen, goalCardIntent]);
+	// While the card is open the window counts as hovered, so the backend
+	// reports the pointer leaving it (notch-pointer-left -> releaseNotchHover).
+	useEffect(() => {
+		if (goalCardOpen) setIsNotchHovered(true);
+		else if (!isHovered) setIsNotchHovered(false);
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [goalCardOpen]);
+	// Hovering or opening the island (or the bubble going away) closes it.
+	useEffect(() => {
+		if (goalCardOpen && (isHovered || isOpen)) goalCardIntent.closeNow();
+	}, [goalCardOpen, isHovered, isOpen, goalCardIntent]);
+
+	// Music: only resting on the spinning album art (not the rest of the pill)
+	// opens the player, after the same short hover intent as the goal card.
+	// Leaving the open player closes it (releaseNotchHover), like every view.
+	const musicArtIntent = useMemo(
+		() =>
+			createHoverIntent((open) => {
+				if (open && hoverOpens("album-art") === "music-player") openNotch("music");
+			}),
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+		[]
+	);
+	useEffect(() => {
+		// Once the player is closed again, the art can open it next time.
+		if (!isOpen) musicArtIntent.closeNow();
+	}, [isOpen, musicArtIntent]);
+
+	// Layout check in the real app: once the island settles in the Goals view
+	// or the hovered status strip, write its measured sizes (no content) to
+	// diagnostics.log, flagging anything outside the island or overlapping.
+	useEffect(() => {
+		if (windowLabel !== "main") return;
+		const goalsOpen = isOpen && bloomMode === "goals";
+		const status = isHovered && !isOpen && !isMusicMode;
+		const musicOpen = isOpen && isMusicMode;
+		if (!goalsOpen && !status && !goalCardOpen && !musicOpen) return;
+		const timer = window.setTimeout(() => {
+			const island = bloomRef.current?.getBoundingClientRect();
+			if (!island) return;
+			const r = (el: Element | null | undefined) => {
+				const b = el?.getBoundingClientRect();
+				return b ? `${Math.round(b.left - island.left)}..${Math.round(b.right - island.left)}` : "none";
+			};
+			const parts = [`view=${goalsOpen ? "goals" : goalCardOpen ? "goal-card" : musicOpen ? "music" : "status"}`, `win=${window.innerWidth}x${window.innerHeight}`, `dpr=${window.devicePixelRatio}`, `island=${Math.round(island.width)}x${Math.round(island.height)}`];
+			const flags: string[] = [];
+			const root = bloomRef.current!;
+			for (const el of root.querySelectorAll(".goals-panel, .goal-peek, .goals-row, .goals-head, .goals-ask")) {
+				const b = el.getBoundingClientRect();
+				if (b.left < island.left - 0.5 || b.right > island.right + 0.5) flags.push(`outside:${el.className.split(" ")[0]}`);
+			}
+			const panel = root.querySelector(".goals-panel");
+			if (panel) parts.push(`panel=${r(panel)}`, `panelScroll=${panel.scrollWidth}/${panel.clientWidth}`);
+			const left = leftWidgetsRef.current, right = rightWidgetsRef.current, clock = timeCenterRef.current;
+			if (status && clock) {
+				parts.push(`left=${r(left)}`, `clock=${r(clock)}`, `right=${r(right)}`, `fit=${statusFitWidth}`);
+				const c = clock.getBoundingClientRect();
+				if (left && left.getBoundingClientRect().right > c.left) flags.push("left-overlaps-clock");
+				if (right && right.getBoundingClientRect().left < c.right) flags.push("right-overlaps-clock");
+				for (const h of root.querySelectorAll(".pill-headset")) {
+					const b = h.getBoundingClientRect();
+					parts.push(`headset=${r(h)}`);
+					if (b.right > c.left && b.left < c.right) flags.push("headset-overlaps-clock");
+				}
+			}
+			// Goals list: rows keep their height and never overlap each other.
+			const rows = [...root.querySelectorAll(".goals-list > .goals-row")].map((el) => el.getBoundingClientRect());
+			if (rows.length) {
+				parts.push(`rows=${rows.length}`, `rowMinH=${Math.round(Math.min(...rows.map((b) => b.height)))}`);
+				for (let i = 1; i < rows.length; i++) if (rows[i].top < rows[i - 1].bottom - 0.5) { flags.push("rows-overlap"); break; }
+			}
+			// The goal card and bubble live outside the island: check each against its own box.
+			const inside = (outer: Element | null, sel: string, name: string) => {
+				if (!outer) return;
+				const o = outer.getBoundingClientRect();
+				parts.push(`${name}=${Math.round(o.left)}..${Math.round(o.right)}x${Math.round(o.top)}..${Math.round(o.bottom)}`);
+				if (o.left < 0 || o.right > window.innerWidth || o.bottom > window.innerHeight) flags.push(`${name}-off-window`);
+				for (const el of outer.querySelectorAll(sel)) {
+					const b = el.getBoundingClientRect();
+					if (b.width && (b.left < o.left - 0.5 || b.right > o.right + 0.5 || b.bottom > o.bottom + 0.5)) {
+						flags.push(`outside-${name}:${String(el.className).split(" ")[0]}`);
+						break;
+					}
+				}
+			};
+			inside(document.querySelector(".goal-card"), "*", "card");
+			inside(document.querySelector(".goal-bubble"), ".bubble-timer, .bubble-timer *", "bubble");
+			if (musicOpen) inside(root, ".music-headset, .music-headset *", "music");
+			parts.push(`flags=${flags.length ? flags.join(",") : "none"}`);
+			invoke("ui_layout_log", { detail: parts.join(" ") }).catch(() => {});
+		}, 900);
+		return () => window.clearTimeout(timer);
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [isOpen, isHovered, bloomMode, goalCardOpen, windowLabel]);
+
+	// Goals is an open-only view: however the notch closes (hover release,
+	// Escape, a click elsewhere), the closed island goes back to its resting
+	// mode. Left in "goals", the pill kept a narrow width under the full status
+	// row, and the goal preview (status-only) never opened.
+	useEffect(() => {
+		if (!isOpen && bloomMode === "goals") setBloomMode(restingModeRef.current);
+	}, [isOpen, bloomMode]);
+
+	// Live timers in the goal pill: the block's time left (or time until the
+	// next block) and the next compre, each ticking on its own every second.
+	const goalLive = (() => {
+		const f = goals.file;
+		const active = activeGoal(f, goalsNow);
+		const cur = active?.goal ?? null;
+		const next = cur ? null : nextGoal(f.goals.filter((g) => g.kind !== "exam" && g.kind !== "quiz"), goalsNow);
+		const exam = nextExam(f.goals, goalsNow);
+		return {
+			to: active ? active.end : next ? goalTimes(next).start : null,
+			prefix: cur ? "" : "in ",
+			exam
+		};
+	})();
+
+	const goalsCard = (() => {
+		if (!goals.file.goals.length) return null;
+		const now = goalsNow;
+		const s = daySummary(goals.file, localDate(now), now);
+		const activeNow = activeGoal(goals.file, now);
+		const cur = activeNow?.goal ?? null;
+		const next = nextGoal(goals.file.goals.filter((g) => g.kind !== "exam" && g.kind !== "quiz"), now);
+		const title = cur
+			? goalTitle(cur)
+			: next
+				? `Next: ${goalTitle(next)} at ${next.start}`
+				: "No more blocks planned";
+		const exam = nextExam(goals.file.goals, now);
+		const sub = s.total ? `${s.done} of ${s.total} done today` : "Nothing planned today";
+		return {
+			title,
+			sub,
+			percent: s.percent,
+			leftTo: activeNow ? activeNow.end : null,
+			exam: exam ? { label: exam.subject, at: goalTimes(exam).start } : null
+		};
+	})();
 	const levelPercent =
 		levelHud === "brightness"
 			? Math.round(currentBrightness)
@@ -3541,22 +3916,29 @@ function App() {
 	const headsetInPill = [presentation.main, presentation.bubble, ...presentation.rest].find(
 		(a): a is Activity => !!a && a.kind === "headphones-status"
 	);
-	const headsetWidth = headsetInPill && !isOpen ? (headsetInPill.value ? 50 : 22) : 0;
+	// Icon 13 + gap 3 + up to "100%" (tabular, ~30) + margin 8, plus breathing room from the clock.
+	const headsetWidth = headsetInPill && !isOpen ? (headsetInPill.value ? 64 : 24) : 0;
 
 	const getDynamicWidth = () => {
 		if (bloomMode === "announcement" && announcement && !announcementDismissed) return 380;
 		if (showLevelCapsule) return 300;
-		if (showEngineActivity) return isPill ? 300 : 340;
+		// A goal carries its time left and the compre countdown: a bit wider.
+		if (showEngineActivity) return presentation.main?.kind === "goal" ? (isPill ? 400 : 420) : isPill ? 300 : 340;
 		if (bloomMode === "home" && isOpen) return 640;
 		if (bloomMode === "search" && isOpen) return 440;
 		if (isCalendarMode) return 480;
 		if (bloomMode === "shelf") return 380;
+		if (bloomMode === "goals" && isOpen) return 500;
 		if (bloomMode === "command-center" && isOpen) return 350;
 		if (bloomMode === "wifi" || bloomMode === "bluetooth") return 350;
 		if (showMusicOnStatusHover) {
-			return 170 + (settingsVisualizerEnabled ? 30 : 0);
+			// The clock stays centred between two equal halves, so a badge on the
+			// right (before the album art) needs its width on both sides.
+			return 170 + (settingsVisualizerEnabled ? 30 : 0) + headsetWidth * 2;
 		}
-		if (bloomMode === "status" && isHovered) {
+		// The status row shows on any closed hover outside music mode (see the
+		// standard view), so its width must follow the same rule.
+		if (isHovered && !isOpen && !isMusicMode) {
 			const totalWidgets = statusWidgets.left.length + statusWidgets.right.length;
 			return Math.max(Math.min(200 + totalWidgets * 50, 380) - clock24hTrim + headsetWidth, statusFitWidth);
 		}
@@ -3567,6 +3949,9 @@ function App() {
 		if (isMusicMode) {
 			if (settingsVisualizerEnabled && isPlaying) w += 30;
 			if (settingsAlbumArtEnabled) w += 30;
+			// Hovered: the headphones badge shows before the album art; the
+			// clock stays centred, so the other half grows by the same width.
+			if (isHovered) w += headsetWidth;
 		}
 
 		return w;
@@ -3592,6 +3977,7 @@ function App() {
 		if (bloomMode === "command-center") return isOpen ? Math.min(ccHeight + 36 + 24, 400) : islandHeight;
 		if (bloomMode === "home") return isOpen ? (spotifyQueue && spotifyQueue.next.length > 0 ? 330 : 300) + (spotifyOn && isSpotifyActive(spotifyQueue, mediaInfo.title) ? 34 : 0) : islandHeight;
 		if (bloomMode === "search") return isOpen ? 300 : islandHeight;
+		if (bloomMode === "goals") return isOpen ? 420 : islandHeight;
 		if (bloomMode === "wifi" || bloomMode === "bluetooth") return 300;
 		if (bloomMode === "status") return islandHeight;
 		if (isMusicMode && isOpen) {
@@ -3600,6 +3986,7 @@ function App() {
 			if (mediaLayout === "compact") {
 				if (compactVolumeExpanded) h += 36;
 			}
+			if (headsetInPill) h += 22;
 			return h;
 		}
 		return islandHeight;
@@ -4160,12 +4547,23 @@ function App() {
 									{isOpen && isMusicMode && !isCalendarMode ? (
 										<motion.div
 											key="expanded-music"
-											className="expanded-music-container"
+											className={`expanded-music-container${headsetInPill ? " has-headset" : ""}`}
 											initial={{ opacity: 0, scale: 0.98 }}
 											animate={{ opacity: 1, scale: 1 }}
 											exit={{ opacity: 0, scale: 0.98, transition: { duration: 0.1 } }}
 											transition={ISLAND_SPRING}
 										>
+											{headsetInPill && (
+												<span
+													className={`music-headset pill-headset sig-${headsetInPill.signal ?? "none"}`}
+													role="img"
+													aria-label={`${headsetInPill.title}${headsetInPill.value ? `, battery ${headsetInPill.value}` : ""}`}
+													title={`${headsetInPill.title}${headsetInPill.value ? ` · ${headsetInPill.value}` : ""}`}
+												>
+													<HeadphonesIcon size={13} />
+													{headsetInPill.value && <span className="label">{headsetInPill.value}</span>}
+												</span>
+											)}
 											{mediaLayout === "compact" ? (
 												<CompactMediaPlayer
 													mediaInfo={mediaInfo}
@@ -4526,11 +4924,27 @@ function App() {
 																	<span className="activity-keep">Keep</span>
 																</span>
 															) : (
-																presentation.main.value && (
-																	<span className="activity-wing right">
-																		<span className="activity-value">{presentation.main.value}</span>
+																presentation.main.kind === "goal" ? (
+																	<span className="activity-wing right goal-wing">
+																		{goalLive.to != null && (
+																			<span className="activity-value">
+																				<LiveCountdown to={goalLive.to} format={formatClock} prefix={goalLive.prefix} reduced={reduceMotion} />
+																			</span>
+																		)}
+																		{goalLive.exam && (
+																			<span className="goal-compre">
+																				<LiveCountdown
+																					to={goalTimes(goalLive.exam).start}
+																					format={formatCountdown}
+																					prefix={`${goalLive.exam.subject} compre `}
+																					reduced={reduceMotion}
+																				/>
+																			</span>
+																		)}
 																	</span>
-																)
+																) : (presentation.main.value && (<span className="activity-wing right">
+																		<span className="activity-value">{presentation.main.value}</span>
+																	</span>))
 															)}
 														</motion.div>
 													) : (showPowerPulse || showLowBatteryPulse) &&
@@ -4679,10 +5093,26 @@ function App() {
 															{/* Right: album art on a retained music session, otherwise status widgets */}
 															<div className="side-content right">
 																{showCompactMusicIcons && (settingsAlbumArtEnabled || showMusicOnStatusHover) ? (
+																	<>
+																	{/* Headphones battery on hover while media plays, as on the status row. */}
+																	{headsetInPill && !isOpen && (isHovered || showMusicOnStatusHover) && (
+																		<span
+																			className={`pill-headset sig-${headsetInPill.signal ?? "none"}`} role="img"
+																			title={`${headsetInPill.title}${headsetInPill.value ? ` · ${headsetInPill.value}` : ""}`}
+																			aria-label={`${headsetInPill.title}${headsetInPill.value ? `, battery ${headsetInPill.value}` : ""}`}
+																		>
+																			<HeadphonesIcon size={13} />
+																			{headsetInPill.value && <span className="label">{headsetInPill.value}</span>}
+																		</span>
+																	)}
 																	<AnimatePresence mode="wait">
 																		<motion.div
 																			key="album-art"
-																			className="album-art-glow-wrapper"
+																			className="album-art-glow-wrapper album-art-hover"
+																			// The art circle (plus its 4px glow) is the only part
+																			// of the pill that opens the player on hover.
+																			onMouseEnter={() => !isOpen && musicArtIntent.enter()}
+																			onMouseLeave={() => musicArtIntent.leave()}
 																			initial={{ opacity: 0, scale: 0.8 }}
 																			animate={{ opacity: 1, scale: 1 }}
 																			exit={{ opacity: 0, y: -20, scale: 0.8, filter: "blur(8px)" }}
@@ -4744,6 +5174,7 @@ function App() {
 																			</button>
 																		</motion.div>
 																	</AnimatePresence>
+																	</>
 																) : !showCompactMusicIcons && isHovered && statusWidgets.right.length > 0 ? (
 																	<motion.div
 																		key="right-widgets"
@@ -4762,6 +5193,25 @@ function App() {
 													)}
 												</AnimatePresence>
 											</div>
+										</motion.div>
+									)}
+								</AnimatePresence>
+
+								{/* Goals (personal build): today, the day review and history */}
+								<AnimatePresence>
+									{bloomMode === "goals" && isOpen && (
+										<motion.div
+											key="goals-view"
+											className="goals-view"
+											// A flex item of the centred content column: without a width it
+											// grows to its longest line and spills past the island.
+											style={{ height: "100%", width: "100%", minWidth: 0, overflow: "hidden", borderRadius: "inherit" }}
+											initial={{ opacity: 0 }}
+											animate={{ opacity: 1 }}
+											exit={reduceMotion ? { opacity: 0 } : { opacity: 0, filter: "blur(4px)", transition: { duration: 0.1 } }}
+											transition={reduceMotion ? REDUCED_TRANSITION : ISLAND_SPRING}
+										>
+											<GoalsPanel goals={goals} now={goalsNow} />
 										</motion.div>
 									)}
 								</AnimatePresence>
@@ -4884,6 +5334,8 @@ function App() {
 												shelfCount={shelfItems.length}
 												onOpenShelf={() => openNotch("shelf")}
 												spotifyQueue={spotifyActive ? spotifyQueue : webActive ? webQueueForHome(browserMedia) : null}
+												goalsCard={goalsCard}
+												onOpenGoals={() => openNotch("goals")}
 												onQueueJump={
 													webActive
 														? (i) => {
@@ -5240,11 +5692,15 @@ function App() {
 								key={b.id}
 								layout
 								type="button"
-								className={`activity-bubble island-bubble sig-${b.signal ?? "none"}`}
+								className={`activity-bubble island-bubble sig-${b.signal ?? "none"}${b.kind === "goal" ? " goal-bubble" : ""}`}
 								aria-label={b.label}
 								title={b.label}
 								// Splits off the pill like a drop, and merges back the same way.
-								style={{ width: bubbleSize, height: bubbleSize, minWidth: bubbleSize }}
+								style={{ width: b.width ?? bubbleSize, height: bubbleSize, minWidth: b.width ?? bubbleSize }}
+								onMouseEnter={b.onHover}
+								onMouseLeave={b.onLeave}
+								onFocus={b.onHover}
+								onBlur={b.onLeave}
 								initial={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.35, x: -30, borderRadius: bubbleSize / 3 }}
 								animate={{ opacity: 1, scale: 1, x: 0, borderRadius: bubbleSize / 2 }}
 								exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.35, x: -30 }}
@@ -5281,9 +5737,53 @@ function App() {
 									/>
 								)}
 								{b.spinner && <span className="bubble-spinner" aria-hidden="true" />}
-								{b.content}
+								{b.kind === "goal" ? (
+									<span className="bubble-timer">
+										{goalLive.to != null && (
+											<LiveCountdown to={goalLive.to} format={formatClock} prefix={goalLive.prefix} reduced={reduceMotion} />
+										)}
+										<Target size={12} strokeWidth={2.4} aria-hidden="true" />
+									</span>
+								) : (
+									b.content
+								)}
 							</motion.button>
 						))}
+					</AnimatePresence>
+					{/* The goal card: grows out of the goal bubble on hover (a rounded
+					    card like the Goals view, never the stretched pill). */}
+					<AnimatePresence>
+						{goalCardOpen && goalCardLeftAt() !== null && (
+							<motion.div
+								key="goal-card"
+								className="goal-card"
+								role="group"
+								aria-label="Current goal"
+								style={{
+									left: goalCardLeftAt() ?? 0,
+									[notchEdge === "bottom" ? "bottom" : "top"]: bubbleSize + 8,
+									width: GOAL_CARD_WIDTH,
+									transformOrigin: notchEdge === "bottom" ? "50% 100%" : "50% 0%"
+								}}
+								initial={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.94, y: notchEdge === "bottom" ? 6 : -6 }}
+								animate={{ opacity: 1, scale: 1, y: 0 }}
+								exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.97, transition: { duration: 0.12 } }}
+								transition={reduceMotion ? REDUCED_TRANSITION : ISLAND_SPRING}
+								onMouseEnter={() => goalCardIntent.enter()}
+								onMouseLeave={() => goalCardIntent.leave()}
+								onAnimationComplete={() => reportNotchRect.current()}
+							>
+								<GoalPeek
+									goals={goals}
+									now={goalsNow}
+									onOpen={() => {
+										goalCardIntent.closeNow();
+										setIsHovered(true);
+										openNotch("goals");
+									}}
+								/>
+							</motion.div>
+						)}
 					</AnimatePresence>
 				</motion.div>
 			</div>

@@ -480,7 +480,7 @@ dependencies = [
 
 [[package]]
 name = "bloom"
-version = "2.1.0"
+version = "2.1.3"
 dependencies = [
  "arboard",
  "base64 0.22.1",

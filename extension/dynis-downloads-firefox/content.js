@@ -302,6 +302,73 @@
 
 	var ad = adapters[site];
 
+	/** The site's progress bar: a slider with aria values, or a range input. */
+	var SLIDER_SELECTORS = {
+		spotify: ["[data-testid='playback-progressbar'] input[type='range']", "[data-testid='playback-progressbar'] [role='slider']", "[data-testid='playback-progressbar']"],
+		soundcloud: [".playbackTimeline__progressWrapper[role='progressbar']", ".playbackTimeline__progressWrapper"]
+	};
+
+	function sliderEl() {
+		return first(SLIDER_SELECTORS[site] || []);
+	}
+
+	/** {now, max} in the slider's own unit (or null). */
+	function readSlider() {
+		var el = sliderEl();
+		if (!el) return null;
+		var now = el.tagName === "INPUT" ? el.value : el.getAttribute("aria-valuenow");
+		var max = el.tagName === "INPUT" ? el.max : el.getAttribute("aria-valuemax");
+		if (now == null || max == null || Number(max) <= 0) return null;
+		return { now: Number(now), max: Number(max) };
+	}
+
+	/**
+	 * Position and duration in ms. Sliders count in ms (Spotify) or seconds
+	 * (SoundCloud): the time labels tell which.
+	 */
+	function readClock(media, page) {
+		var slider = readSlider();
+		var scale = 1;
+		if (slider) {
+			var labelDur = page && page.durationMs;
+			if (labelDur ? Math.abs(slider.max * 1000 - labelDur) < 5000 : slider.max < 36000) scale = 1000;
+		}
+		return M.choosePosition(site, {
+			sliderNow: slider ? slider.now * scale : null,
+			sliderMax: slider ? slider.max * scale : null,
+			labelPos: page && page.positionMs,
+			labelDur: page && page.durationMs,
+			mediaPos: media && isFinite(media.currentTime) ? media.currentTime * 1000 : null,
+			mediaDur: media && isFinite(media.duration) && media.duration > 0 ? media.duration * 1000 : null
+		});
+	}
+
+	/**
+	 * While something plays, check every 4 s that the position DynIs counts
+	 * from still matches the page (seeks inside the site, buffering, Spotify
+	 * and SoundCloud, which fire no media events). Sends only on drift.
+	 */
+	var driftTimer = null;
+	function watchDrift() {
+		var playing = !!(last && last.playing);
+		if (playing && !driftTimer) {
+			driftTimer = setInterval(function () {
+				if (!last || !last.playing || !enabled) return;
+				var page = {};
+				try {
+					page = ad.meta() || {};
+				} catch (e) {
+					page = {};
+				}
+				var clock = readClock(mediaEl(), page);
+				if (M.positionDrifted(last, clock.positionMs, Date.now()) || (clock.durationMs && clock.durationMs !== last.durationMs)) send(true);
+			}, 4000);
+		} else if (!playing && driftTimer) {
+			clearInterval(driftTimer);
+			driftTimer = null;
+		}
+	}
+
 	function read() {
 		var media = mediaEl();
 		var session = sessionMeta();
@@ -316,8 +383,9 @@
 			artist: (session && session.artist) || page.artist,
 			art: (session && session.art) || page.art
 		};
-		var durationMs = media && isFinite(media.duration) && media.duration > 0 ? media.duration * 1000 : page.durationMs;
-		var positionMs = media && isFinite(media.currentTime) ? media.currentTime * 1000 : page.positionMs;
+		var clock = readClock(media, page);
+		var durationMs = clock.durationMs;
+		var positionMs = clock.positionMs;
 		var playing = media ? !media.paused && !media.ended : page.playing != null ? page.playing : sessionPlaying();
 		if (site === "spotify" && page.playing != null) playing = page.playing;
 		var raw = null;
@@ -339,7 +407,7 @@
 				playing: playing,
 				canNext: visible(nextBtn) || (raw && raw.kind === "upnext" && raw.items.length > 0),
 				canPrev: true,
-				canSeek: ad.canSeek && (!!media || site === "spotify" || site === "soundcloud"),
+				canSeek: ad.canSeek && (!!media || !!M.PAGE_CLOCK_SITES[site]) && !!durationMs,
 				queue: raw
 			},
 			Date.now()
@@ -352,6 +420,7 @@
 		var state = read();
 		if (!force && !M.stateChanged(last, state)) return;
 		last = state;
+		watchDrift();
 		try {
 			runtime.sendMessage({ kind: "state", site: site, state: state });
 		} catch (e) {
@@ -393,6 +462,8 @@
 		observer = null;
 		clearTimeout(timer);
 		timer = null;
+		if (driftTimer) clearInterval(driftTimer);
+		driftTimer = null;
 		if (last) {
 			last = null;
 			try {
@@ -431,11 +502,24 @@
 
 	function seekTo(ms) {
 		var media = mediaEl();
-		if (media && isFinite(media.duration)) {
+		// Spotify and SoundCloud: their progress bar, not a media element.
+		if (!M.PAGE_CLOCK_SITES[site] && media && isFinite(media.duration)) {
 			media.currentTime = Math.max(0, Math.min(media.duration, ms / 1000));
 			return true;
 		}
-		// No media element (Spotify, SoundCloud): click the progress bar.
+		// A range input (Spotify): set it the way a drag does.
+		var input = q("[data-testid='playback-progressbar'] input[type='range']");
+		if (input && Number(input.max) > 0) {
+			var max = Number(input.max);
+			var unitMs = last && last.durationMs && Math.abs(max * 1000 - last.durationMs) < 5000 ? 1000 : 1;
+			var value = String(Math.round(Math.max(0, Math.min(max, ms / unitMs))));
+			var setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+			setter.call(input, value);
+			input.dispatchEvent(new Event("input", { bubbles: true }));
+			input.dispatchEvent(new Event("change", { bubbles: true }));
+			return true;
+		}
+		// Otherwise click the progress bar where the time is.
 		var bar = first(["[data-testid='playback-progressbar']", ".playbackTimeline__progressWrapper"]);
 		var dur = last && last.durationMs;
 		if (!bar || !dur) return false;
@@ -472,7 +556,7 @@
 
 	function previous() {
 		var media = mediaEl();
-		var pos = media ? media.currentTime * 1000 : last ? last.positionMs : 0;
+		var pos = media && !M.PAGE_CLOCK_SITES[site] ? media.currentTime * 1000 : last ? last.positionMs + (last.playing ? Date.now() - last.positionAt : 0) : 0;
 		if (M.previousAction(pos) === "restart") return seekTo(0);
 		if (click(ad.buttons.prev)) return true;
 		if (site === "youtube") {

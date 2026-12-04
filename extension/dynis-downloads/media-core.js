@@ -197,6 +197,47 @@
 		return best;
 	}
 
+	/**
+	 * Sites whose audio isn't a usable media element in the page: Spotify
+	 * plays through a hidden element whose currentTime isn't the song's
+	 * position, SoundCloud through an off-page Audio object. Their own
+	 * progress bar is the truth.
+	 */
+	var PAGE_CLOCK_SITES = { spotify: true, soundcloud: true };
+
+	/**
+	 * Position and duration (ms) from what the page offers: the progress
+	 * bar's slider (aria-valuenow/aria-valuemax or a range input), its time
+	 * labels, or the media element. Page sources win on PAGE_CLOCK_SITES.
+	 */
+	function choosePosition(site, sources) {
+		var s = sources || {};
+		var num = function (v) {
+			var n = Number(v);
+			return isFinite(n) && n >= 0 ? n : null;
+		};
+		var slider = num(s.sliderMax) && num(s.sliderMax) > 0 ? { pos: num(s.sliderNow), dur: num(s.sliderMax) } : null;
+		var labels = num(s.labelDur) ? { pos: num(s.labelPos), dur: num(s.labelDur) } : null;
+		var media = num(s.mediaDur) && num(s.mediaDur) > 0 ? { pos: num(s.mediaPos), dur: num(s.mediaDur) } : null;
+		var order = PAGE_CLOCK_SITES[site] ? [slider, labels, media] : [media, slider, labels];
+		for (var i = 0; i < order.length; i++) {
+			var o = order[i];
+			if (o && o.pos !== null) return { positionMs: Math.min(o.pos, o.dur), durationMs: o.dur };
+		}
+		var any = media || slider || labels;
+		return { positionMs: any ? any.pos : null, durationMs: any ? any.dur : null };
+	}
+
+	/**
+	 * Whether the page's position has drifted from where DynIs predicts it
+	 * (a seek inside the site, or buffering): more than 1.5 s.
+	 */
+	function positionDrifted(last, positionMs, now) {
+		if (!last || last.positionMs == null || positionMs == null) return false;
+		var predicted = last.positionMs + (last.playing ? now - last.positionAt : 0);
+		return Math.abs(predicted - positionMs) > 1500;
+	}
+
 	/** "Previous": restart the song when more than 3 s in, else go back. */
 	function previousAction(positionMs) {
 		return Number(positionMs) > 3000 ? "restart" : "previous";
@@ -265,6 +306,9 @@
 		stateChanged: stateChanged,
 		pickActiveTab: pickActiveTab,
 		previousAction: previousAction,
+		choosePosition: choosePosition,
+		positionDrifted: positionDrifted,
+		PAGE_CLOCK_SITES: PAGE_CLOCK_SITES,
 		parseCommand: parseCommand,
 		parseConfig: parseConfig,
 		mediaMessage: mediaMessage,

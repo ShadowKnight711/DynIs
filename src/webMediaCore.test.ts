@@ -230,3 +230,38 @@ describe("both browser builds", () => {
 		expect(c.optional_host_permissions).toEqual(["<all_urls>"]);
 	});
 });
+
+describe("playback position (Spotify web fix)", () => {
+	test("Spotify and SoundCloud trust their own progress bar over a media element", () => {
+		// Spotify's hidden media element reports 0 while the song is 1:23 in.
+		const spotify = M.choosePosition("spotify", { sliderNow: 83_000, sliderMax: 200_000, labelPos: 83_000, labelDur: 200_000, mediaPos: 0, mediaDur: 1 });
+		expect(spotify).toEqual({ positionMs: 83_000, durationMs: 200_000 });
+		// Without a slider, the time labels.
+		expect(M.choosePosition("spotify", { labelPos: 61_000, labelDur: 180_000 })).toEqual({ positionMs: 61_000, durationMs: 180_000 });
+		expect(M.choosePosition("soundcloud", { sliderNow: 30_000, sliderMax: 240_000, mediaPos: 5, mediaDur: 10 })).toEqual({
+			positionMs: 30_000,
+			durationMs: 240_000
+		});
+	});
+
+	test("YouTube and others use the media element first", () => {
+		expect(M.choosePosition("youtube", { mediaPos: 12_500, mediaDur: 600_000, labelPos: 12_000, labelDur: 600_000 })).toEqual({
+			positionMs: 12_500,
+			durationMs: 600_000
+		});
+		// Live streams (no duration) fall back to what the page shows.
+		expect(M.choosePosition("youtube", { mediaPos: 5, mediaDur: null, labelPos: 3000, labelDur: 9000 })).toEqual({ positionMs: 3000, durationMs: 9000 });
+		expect(M.choosePosition("generic", {})).toEqual({ positionMs: null, durationMs: null });
+		// Never past the end.
+		expect(M.choosePosition("spotify", { sliderNow: 999_000, sliderMax: 200_000 }).positionMs).toBe(200_000);
+	});
+
+	test("a seek inside the site (or buffering) is noticed and re-sent", () => {
+		const last = { positionMs: 10_000, positionAt: 1_000, playing: true };
+		expect(M.positionDrifted(last, 14_000, 5_000)).toBe(false); // played 4 s, as predicted
+		expect(M.positionDrifted(last, 60_000, 5_000)).toBe(true); // jumped ahead
+		expect(M.positionDrifted({ ...last, playing: false }, 10_000, 9_000)).toBe(false); // paused stays put
+		expect(M.positionDrifted({ ...last, playing: false }, 12_000, 9_000)).toBe(true);
+		expect(M.positionDrifted(null, 5000, 0)).toBe(false);
+	});
+});

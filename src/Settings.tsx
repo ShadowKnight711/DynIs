@@ -4,7 +4,7 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { Effect } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { X, Settings, Palette, PanelTop, Monitor, Layers, Info, Megaphone, Globe } from "lucide-react";
+import { X, Settings, Palette, PanelTop, Monitor, Layers, Info, Megaphone, Globe, Target } from "lucide-react";
 import {
 	useSettings,
 	GeneralTab,
@@ -13,7 +13,8 @@ import {
 	DockTab,
 	OverlaysTab,
 	AboutTab,
-	BrowserSettings
+	BrowserSettings,
+	GoalsSettings
 } from "./settings/index";
 import type { SettingsTab } from "./settings/index";
 import { useAnnouncement } from "./hooks/useAnnouncement";
@@ -31,6 +32,7 @@ const ALL_TABS: { id: SettingsTab; label: string; icon: typeof Settings }[] = [
 	{ id: "general", label: "General", icon: Settings },
 	{ id: "appearance", label: "Appearance", icon: Palette },
 	{ id: "notch", label: "Notch", icon: PanelTop },
+	{ id: "goals", label: "Goals", icon: Target },
 	{ id: "browser", label: "Browser", icon: Globe },
 	{ id: "dock", label: "Dock", icon: Monitor },
 	{ id: "overlays", label: "Overlays", icon: Layers },
@@ -257,6 +259,7 @@ function SettingsApp() {
 							handleWidgetsChange={settings.handleWidgetsChange}
 						/>
 					)}
+					{!showGetStarted && activeTab === "goals" && <GoalsSettings />}
 					{!showGetStarted && activeTab === "browser" && <BrowserSettings />}
 					{!showGetStarted && activeTab === "dock" && (
 						<DockTab

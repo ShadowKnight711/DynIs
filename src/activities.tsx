@@ -10,8 +10,10 @@ import {
 	CircleX,
 	ClipboardCheck,
 	Download,
+	GraduationCap,
 	Headphones,
 	LoaderCircle,
+	Target,
 	Timer
 } from "lucide-react";
 
@@ -42,7 +44,7 @@ export interface Presentation {
 export const EMPTY_PRESENTATION: Presentation = { main: null, bubble: null, rest: [], lifting: false };
 
 /** Kinds that stay in the island while they last, not only as a short lift. */
-const PERSISTENT_KINDS = new Set(["download", "custom"]);
+const PERSISTENT_KINDS = new Set(["download", "custom", "goal"]);
 
 /** Whether an activity should take the collapsed island right now. */
 export function showsInIsland(p: Presentation): boolean {
@@ -84,6 +86,12 @@ export function ActivityIcon({ icon, size = 15 }: { icon?: string | null; size?:
 			return <Timer {...p} />;
 		case "calendar":
 			return <CalendarClock {...p} />;
+		case "goal":
+			return <Target {...p} />;
+		case "exam":
+			return <GraduationCap {...p} />;
+		case "goal-done":
+			return <CircleCheck {...p} />;
 		default:
 			return <Bell {...p} />;
 	}
