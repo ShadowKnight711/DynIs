@@ -824,6 +824,19 @@
 	flex: none;
 }
 
+/* Copied link → Keep Copied / Download */
+.offer-wing {
+	gap: 6px;
+}
+.activity-keep.secondary {
+	background: rgba(255, 255, 255, 0.14);
+	color: var(--label);
+}
+.activity-keep:focus-visible {
+	outline: 2px solid var(--accent, #0a84ff);
+	outline-offset: 2px;
+}
+
 /* ── Glass (live blur) ── */
 .glass-live-canvas {
 	position: absolute;

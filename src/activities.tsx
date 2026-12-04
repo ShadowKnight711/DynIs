@@ -13,6 +13,7 @@ import {
 	GraduationCap,
 	Headphones,
 	LoaderCircle,
+	Magnet,
 	Pause,
 	RefreshCw,
 	Target,
@@ -86,6 +87,8 @@ export function ActivityIcon({ icon, size = 15 }: { icon?: string | null; size?:
 			return <Bluetooth {...p} />;
 		case "download":
 			return <Download {...p} />;
+		case "magnet":
+			return <Magnet {...p} />;
 		case "download-done":
 		case "custom-done":
 			return <CircleCheck {...p} />;

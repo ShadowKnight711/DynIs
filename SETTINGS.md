@@ -75,7 +75,7 @@ DynIs Downloads, the built-in download manager (Settings → Downloads). See `do
 | `bloom-dl-categories` | `"true"` / `"false"` | `"true"` | Sort into `Videos`, `Music`, `Compressed`, `Programs`, `Documents` subfolders of the folder above. |
 | `bloom-dl-speed-limit-on` | `"true"` / `"false"` | `"false"` | Global speed limit on or off. Each download can also have its own cap (kept in its record). |
 | `bloom-dl-speed-limit` | KB/s number string | `"1024"` | The global cap, for all downloads together. |
-| `bloom-dl-clipboard` | `"true"` / `"false"` | `"true"` | Copied links to files of a listed type show an island bubble "Download …?". Reads the clipboard text only (copies marked private are skipped). |
+| `bloom-dl-clipboard` | `"true"` / `"false"` | `"true"` | Copied links to files of a listed type, magnet links and video pages show "Download …?" in the island with Download and Keep Copied. Reads the clipboard text only (copies marked private are skipped). |
 | `bloom-dl-file-types` | space-separated extensions | built-in list | File types for copied links. `r0*` style patterns match `r00`, `r01`…  The extension has its own list in its options. |
 | `bloom-dl-takeover` | `"true"` / `"false"` | `"true"` | Accept downloads handed over by the browser extension (1.2+). Off = the browser keeps them. Links added by hand or "Download with DynIs" always work. |
 | `bloom-dl-sched-on` | `"true"` / `"false"` | `"false"` | Daily scheduler for the queue. |

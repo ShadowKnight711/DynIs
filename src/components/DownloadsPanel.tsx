@@ -537,13 +537,13 @@ export function DownloadsPanel({
 					<Link2 size={15} />
 					<span className="dlp-notice-text">
 						<strong>Download {o.name}?</strong>
-						<span>From the link you copied</span>
+						<span>{o.kind === "magnet" ? "From the magnet link you copied" : "From the link you copied"}</span>
 					</span>
+					<button type="button" className="goals-btn" onClick={() => dl.dismissOffer(o.id).catch(() => {})}>
+						Keep Copied
+					</button>
 					<button type="button" className="goals-btn primary" onClick={() => dl.acceptOffer(o.id).catch((e) => err(String(e.message ?? e)))}>
 						Download
-					</button>
-					<button type="button" className="goals-btn" onClick={() => dl.dismissOffer(o.id).catch(() => {})}>
-						Dismiss
 					</button>
 				</div>
 			))}

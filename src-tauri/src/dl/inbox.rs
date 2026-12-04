@@ -195,19 +195,65 @@ pub fn hand_off(req: &Request) -> Ack {
     if std::fs::remove_file(&file).is_ok() {
         return no("DynIs didn't answer");
     }
-    // The app took it and is still answering: wait a little more. It has the
-    // download either way, so the browser's copy would be a duplicate.
+    // The app took it and is still answering: wait a little more.
     for _ in 0..30 {
         std::thread::sleep(Duration::from_millis(100));
         if let Some(a) = read_ack() {
             return a;
         }
     }
+    // Still no answer: give up so the browser keeps its download (a lost
+    // file is worse than a late one). Whoever claims first wins: the app
+    // claims before it answers, and drops a download it couldn't claim.
+    if claim(req, CLAIM_HOST) {
+        return no("DynIs is busy");
+    }
+    // The app claimed it just now: its answer is on the way.
+    for _ in 0..5 {
+        std::thread::sleep(Duration::from_millis(100));
+        if let Some(a) = read_ack() {
+            let _ = std::fs::remove_file(claim_path(&req.req_id).unwrap_or_default());
+            return a;
+        }
+    }
+    let _ = std::fs::remove_file(claim_path(&req.req_id).unwrap_or_default());
     Ack {
         ok: true,
         id: None,
         error: None,
     }
+}
+
+const CLAIM_HOST: &str = "host";
+const CLAIM_APP: &str = "app";
+
+fn claim_path(req_id: &str) -> Option<PathBuf> {
+    Some(inbox_dir()?.join(format!("{req_id}.claim")))
+}
+
+/// Creates `<id>.claim` if nobody has yet; true when this side got it.
+fn claim(req: &Request, who: &str) -> bool {
+    claim_path(&req.req_id).is_some_and(|p| claim_at(&p, who))
+}
+
+fn claim_at(path: &std::path::Path, who: &str) -> bool {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .and_then(|mut f| std::io::Write::write_all(&mut f, who.as_bytes()))
+        .is_ok()
+}
+
+/// App side, before answering: false when the host already gave up on this
+/// request (the browser kept its download), so the app should drop its copy.
+pub fn claim_for_app(req_id: &str) -> bool {
+    let Some(path) = claim_path(req_id) else { return true };
+    let mine = claim_at(&path, CLAIM_APP);
+    if !mine {
+        let _ = std::fs::remove_file(&path);
+    }
+    mine
 }
 
 /// App side: the requests waiting in the inbox (each is removed as read).
@@ -246,7 +292,7 @@ pub fn take_requests() -> Vec<Request> {
                 }
             }
             // Answers nobody collected, and half-written requests.
-            "ack" | "tmp" if old => {
+            "ack" | "tmp" | "claim" if old => {
                 let _ = std::fs::remove_file(&path);
             }
             _ => {}
@@ -264,6 +310,22 @@ pub fn write_ack(req_id: &str, ack: &Ack) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_one_side_claims_a_late_request() {
+        let dir = std::env::temp_dir().join(format!("dynis-claim-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("r1.claim");
+        let _ = std::fs::remove_file(&path);
+        // The host gives up first: the app can't claim it and drops its copy.
+        assert!(claim_at(&path, CLAIM_HOST));
+        assert!(!claim_at(&path, CLAIM_APP));
+        let _ = std::fs::remove_file(&path);
+        // The app answers first: the host can't give up any more.
+        assert!(claim_at(&path, CLAIM_APP));
+        assert!(!claim_at(&path, CLAIM_HOST));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn requests_from_pages_are_bounded() {

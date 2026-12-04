@@ -18,6 +18,8 @@ struct Captured {
     files: Vec<String>,
     /// The files are a copied image DynIs saved (in the clips folder).
     image: bool,
+    /// The island offers to download it instead of the "Copied" pill.
+    offered: bool,
 }
 
 /// Wraps a clipboard DIB in a BMP file header and saves it. Returns the path.
@@ -106,7 +108,7 @@ fn read_clipboard(text_only: bool) -> Option<Captured> {
                 let dib = std::slice::from_raw_parts(ptr, size).to_vec();
                 let _ = GlobalUnlock(mem);
                 let path = save_bmp(&dib)?;
-                return Some(Captured { text: None, files: vec![path], image: true });
+                return Some(Captured { text: None, files: vec![path], image: true, offered: false });
             }
             if !text_only && IsClipboardFormatAvailable(CF_HDROP.0 as u32).is_ok() {
                 let handle: HANDLE = GetClipboardData(CF_HDROP.0 as u32).ok()?;
@@ -119,7 +121,7 @@ fn read_clipboard(text_only: bool) -> Option<Captured> {
                     DragQueryFileW(drop, i, Some(&mut buf));
                     files.push(String::from_utf16_lossy(&buf[..len]));
                 }
-                return (!files.is_empty()).then_some(Captured { text: None, files, image: false });
+                return (!files.is_empty()).then_some(Captured { text: None, files, image: false, offered: false });
             }
             if IsClipboardFormatAvailable(CF_UNICODETEXT.0 as u32).is_ok() {
                 let handle = GetClipboardData(CF_UNICODETEXT.0 as u32).ok()?;
@@ -137,7 +139,7 @@ fn read_clipboard(text_only: bool) -> Option<Captured> {
                 if trimmed.is_empty() || trimmed.len() > 20_000 {
                     return None;
                 }
-                return Some(Captured { text: Some(text), files: Vec::new(), image: false });
+                return Some(Captured { text: Some(text), files: Vec::new(), image: false, offered: false });
             }
             None
         })();
@@ -171,10 +173,10 @@ pub fn setup(app: AppHandle) {
                     continue;
                 }
                 // The link catch only ever needs text: no images are saved for it.
-                if let Some(captured) = read_clipboard(!shelf) {
+                if let Some(mut captured) = read_clipboard(!shelf) {
                     if links {
                         if let Some(text) = &captured.text {
-                            crate::dl::clipboard_offer(text);
+                            captured.offered = crate::dl::clipboard_offer(text);
                         }
                     }
                     if shelf {

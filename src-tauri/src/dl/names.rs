@@ -334,6 +334,49 @@ pub fn downloadable_links(text: &str, types: &str) -> Vec<String> {
     out
 }
 
+/// A link to a video page yt-dlp reads (a YouTube watch page, a Vimeo
+/// video, a reel…): copying one offers "Download video". Only the paths
+/// that are one video, so copying a channel or a home page offers nothing.
+pub fn is_video_link(url: &str) -> bool {
+    if !is_http_url(url) {
+        return false;
+    }
+    let rest = url.split_once("://").map(|(_, r)| r).unwrap_or("");
+    let (host, path) = match rest.find(['/', '?', '#']) {
+        Some(i) => (&rest[..i], &rest[i..]),
+        None => (rest, ""),
+    };
+    let host = host.rsplit('@').next().unwrap_or(host).split(':').next().unwrap_or("").to_ascii_lowercase();
+    let is =|d: &str| host == d || host.ends_with(&format!(".{d}"));
+    let p = path.to_ascii_lowercase();
+    let seg = |s: &str| p.starts_with(s) && p.len() > s.len();
+    if is("youtube.com") {
+        return (p.starts_with("/watch") && p.contains("v=")) || seg("/shorts/") || seg("/live/");
+    }
+    if is("youtu.be") || is("streamable.com") {
+        return p.len() > 1;
+    }
+    if is("vimeo.com") {
+        return p[1.min(p.len())..].split('/').next().is_some_and(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()));
+    }
+    if is("dailymotion.com") || is("bilibili.com") {
+        return seg("/video/");
+    }
+    if is("tiktok.com") || is("facebook.com") || is("twitch.tv") {
+        return p.contains("/video/") || p.contains("/videos/") || p.contains("/reel/") || p.starts_with("/watch") || p.contains("/clip/");
+    }
+    if is("instagram.com") {
+        return seg("/reel/") || seg("/reels/") || seg("/p/") || seg("/tv/");
+    }
+    if is("x.com") || is("twitter.com") {
+        return p.contains("/status/");
+    }
+    if is("bandcamp.com") {
+        return seg("/track/");
+    }
+    false
+}
+
 /// The http(s) links in pasted text (any type), at most 200.
 pub fn links_in(text: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -353,6 +396,32 @@ pub fn links_in(text: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn video_links_are_single_videos_only() {
+        for url in [
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            "https://m.youtube.com/watch?app=desktop&v=abc",
+            "https://youtube.com/shorts/abc",
+            "https://youtu.be/dQw4w9WgXcQ",
+            "https://vimeo.com/123456",
+            "https://www.instagram.com/reel/Cx1/",
+            "https://x.com/someone/status/1",
+            "https://www.tiktok.com/@a/video/1",
+        ] {
+            assert!(is_video_link(url), "{url}");
+        }
+        for url in [
+            "https://www.youtube.com/",
+            "https://www.youtube.com/@channel",
+            "https://vimeo.com/channels/staff",
+            "https://x.com/someone",
+            "https://example.com/watch?v=1",
+            "ftp://youtube.com/watch?v=1",
+        ] {
+            assert!(!is_video_link(url), "{url}");
+        }
+    }
 
     #[test]
     fn content_disposition_names() {

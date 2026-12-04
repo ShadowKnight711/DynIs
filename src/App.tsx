@@ -4110,8 +4110,12 @@ function App() {
 	const getDynamicWidth = () => {
 		if (bloomMode === "announcement" && announcement && !announcementDismissed) return 380;
 		if (showLevelCapsule) return 300;
-		// A goal carries its time left and the compre countdown: a bit wider.
-		if (showEngineActivity) return presentation.main?.kind === "goal" ? (isPill ? 400 : 420) : isPill ? 300 : 340;
+		if (showEngineActivity) {
+			// A goal carries two countdowns; a copied link two buttons.
+			if (presentation.main?.kind === "goal") return isPill ? 400 : 420;
+			if (presentation.main?.kind === "dyn-download-offer") return isPill ? 430 : 450;
+			return isPill ? 300 : 340;
+		}
 		if (bloomMode === "home" && isOpen) return 640;
 		if (bloomMode === "search" && isOpen) return 440;
 		if (isCalendarMode) return 480;
@@ -4454,8 +4458,8 @@ function App() {
 	shelfAddRef.current = { text: addShelfText, files: addShelfItems };
 	useEffect(() => {
 		if (windowLabel !== "main") return;
-		const un = listen<{ text: string | null; files: string[]; image: boolean }>("clipboard-captured", (e) => {
-			const { text, files, image } = e.payload;
+		const un = listen<{ text: string | null; files: string[]; image: boolean; offered?: boolean }>("clipboard-captured", (e) => {
+			const { text, files, image, offered } = e.payload;
 			if (files.length === 0 && !text) return;
 			const id = `${Date.now().toString(36)}`;
 			// Drop the Win32 long-path prefix (\\?\) from file paths.
@@ -4482,6 +4486,8 @@ function App() {
 				].slice(0, 10);
 			});
 			const count = bumpClipboardCount();
+			// A copied link the island offers to download: that offer shows instead.
+			if (offered) return;
 			liftActivity(
 				{
 					id: "clipboard",
@@ -5110,6 +5116,30 @@ function App() {
 															{presentation.main.kind === "clipboard" && presentation.main.action?.startsWith("keep:") ? (
 																<span className="activity-wing right">
 																	<span className="activity-keep">Keep</span>
+																</span>
+															) : presentation.main.kind === "dyn-download-offer" && presentation.main.detail ? (
+																// A copied link: Keep Copied (paste it yourself) or Download.
+																<span className="activity-wing right offer-wing">
+																	<button
+																		type="button"
+																		className="activity-keep secondary"
+																		onClick={(e) => {
+																			e.stopPropagation();
+																			downloads.dismissOffer(presentation.main!.detail!).catch(() => {});
+																		}}
+																	>
+																		Keep Copied
+																	</button>
+																	<button
+																		type="button"
+																		className="activity-keep"
+																		onClick={(e) => {
+																			e.stopPropagation();
+																			downloads.acceptOffer(presentation.main!.detail!).catch(() => openNotch("downloads"));
+																		}}
+																	>
+																		Download
+																	</button>
 																</span>
 															) : (
 																presentation.main.kind === "goal" ? (

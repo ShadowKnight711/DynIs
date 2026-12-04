@@ -1,6 +1,6 @@
 [package]
 name = "bloom"
-version = "2.5.0"
+version = "2.5.1"
 description = ""
 authors = ["Kevin", "sehaz (original Bloom author)"]
 edition = "2021"

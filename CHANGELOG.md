@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.5.1 (2026-12-05)
+- Copy a link and the island asks right away: **Download** or **Keep Copied** (the link stays on your clipboard to paste). It works for links to files, magnet links (the torrent's file list opens) and video pages such as YouTube, Vimeo, Instagram reels and X posts (the quality list opens). The question stays in the island for 5 seconds (and on the Downloads page for 30).
+- A browser download can no longer go missing: if DynIs doesn't confirm it has a download in time, the browser keeps and finishes it.
+- DynIs notes each download the browser hands it (the site and file type, never the address) in its diagnostics log, to help find a download that wasn't caught.
+
 ## 2.5.0 (2026-12-04)
 - DynIs Downloads, a built-in download manager in the style of IDM: the browser extension hands downloads to DynIs, which downloads them in parallel parts with pause, resume, a queue, a schedule, categories and folders.
 - The New Download sheet: link, category, Save As, description, and the size and real file name looked up before you start ("Getting size…"). Start Download, Download Later or Cancel; several at once stack with Download All.

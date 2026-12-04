@@ -257,6 +257,48 @@ pub struct Offer {
     pub urls: Vec<String>,
     pub name: String,
     pub at: i64,
+    /// "file" (links to files), "magnet" or "video" (a video page).
+    pub kind: String,
+}
+
+/// How long a copied link's offer lasts (the island shows it at least 5 s).
+const OFFER_MS: i64 = 30_000;
+/// How long the island shows it (Keep Copied puts it away sooner).
+const OFFER_SHOW_MS: i64 = 5_000;
+
+/// What a copied text offers: links to files of a download type, else a
+/// magnet, else a video page. None when it holds none of them.
+fn offer_links(text: &str, types: &str) -> Option<(String, Vec<String>)> {
+    let files = names::downloadable_links(text, types);
+    if !files.is_empty() {
+        return Some(("file".into(), files));
+    }
+    let words = || {
+        text.split_whitespace()
+            .map(|w| w.trim_matches(|c: char| c == '<' || c == '>' || c == '"' || c == '\'' || c == ','))
+    };
+    if let Some(m) = words().find(|w| torrent::is_magnet(w) && w.len() <= 8192) {
+        return Some(("magnet".into(), vec![m.to_string()]));
+    }
+    words()
+        .find(|w| names::is_video_link(w))
+        .map(|v| ("video".into(), vec![v.to_string()]))
+}
+
+/// The offer's name: the file, the torrent, or "this video".
+fn offer_name(kind: &str, links: &[String]) -> String {
+    let first = match kind {
+        "magnet" => names::sanitize_file_name(&torrent::magnet_name(&links[0])),
+        "video" => return "this video".into(),
+        _ => names::url_file_name(&links[0])
+            .map(|n| names::sanitize_file_name(&n))
+            .unwrap_or_else(|| "file".into()),
+    };
+    if links.len() > 1 {
+        format!("{first} and {} more", links.len() - 1)
+    } else {
+        first
+    }
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -1504,7 +1546,7 @@ fn tick(app: &AppHandle, sched: &mut schedule::Tracker) {
             }
         }
         let running = !e.jobs.is_empty();
-        e.offers.retain(|o| now - o.at < 30_000);
+        e.offers.retain(|o| now - o.at < OFFER_MS);
         if set_aside_stale(&mut e.items, now, WAITING_MAX_MS) {
             e.dirty = true;
             emit(e);
@@ -1656,13 +1698,57 @@ pub fn setup(app: AppHandle) {
                     beat = now;
                 }
                 for req in inbox::take_requests() {
-                    let ack = accept_request(req.clone());
-                    inbox::write_ack(&req.req_id, &ack);
+                    let started = now_ms();
+                    let what = request_summary(&req);
+                    // A panic here must not stop the inbox for good.
+                    let ack = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| accept_request(req.clone())))
+                        .unwrap_or_else(|_| inbox::Ack { ok: false, id: None, error: Some("DynIs hit an error".into()) });
+                    let took = now_ms() - started;
+                    if inbox::claim_for_app(&req.req_id) {
+                        inbox::write_ack(&req.req_id, &ack);
+                        crate::diagnostics::record(
+                            "takeover",
+                            &format!("{what} ok={} ms={took} error={}", ack.ok, ack.error.as_deref().unwrap_or("-")),
+                        );
+                    } else {
+                        // Too late: the browser kept its download, so drop ours.
+                        if let Some(id) = ack.id.clone() {
+                            let _ = dl_remove(id, Some(false));
+                        }
+                        crate::diagnostics::record("takeover", &format!("{what} late ms={took}: left to the browser"));
+                    }
                 }
                 std::thread::sleep(std::time::Duration::from_millis(300));
             }
         })
         .ok();
+}
+
+/// For diagnostics.log: what kind of request, from which site, never the
+/// full address or cookies.
+fn request_summary(req: &inbox::Request) -> String {
+    let host = req
+        .url
+        .split("://")
+        .nth(1)
+        .and_then(|r| r.split(['/', '?', '#']).next())
+        .map(|h| h.rsplit('@').next().unwrap_or(h))
+        .unwrap_or("-");
+    let ext = req
+        .filename
+        .as_deref()
+        .and_then(|f| Path::new(f).extension())
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_else(|| "-".into());
+    let kind = if req.torrent_file.is_some() {
+        "torrent-file"
+    } else if torrent::is_magnet(&req.url) {
+        "magnet"
+    } else {
+        req.kind.as_deref().unwrap_or("file")
+    };
+    let host = if kind == "magnet" || kind == "torrent-file" { "-" } else { host };
+    format!("kind={kind} host={host} ext={ext} force={}", req.force)
 }
 
 /// A download handed over by the browser extension.
@@ -1722,14 +1808,17 @@ fn accept_request(req: inbox::Request) -> inbox::Ack {
 
 // ── Clipboard catch ──
 
-/// Called with copied text: a link to a file of a download type offers
-/// "Download <name>?" in the island.
-pub fn clipboard_offer(text: &str) {
+/// Called with copied text: a link to a file of a download type, a magnet
+/// or a video page offers "Download <name>?" in the island, with Download
+/// and Keep Copied (the link stays on the clipboard to paste). The island
+/// shows it for 5 s; the Downloads page keeps it for 30 s. True when it
+/// offered something.
+pub fn clipboard_offer(text: &str) -> bool {
     if !setting_bool(KEY_CLIPBOARD, true) || text.len() > 20_000 {
-        return;
+        return false;
     }
-    let mut links = names::downloadable_links(text, &file_types());
-    let Some(app) = APP.get() else { return };
+    let Some((kind, mut links)) = offer_links(text, &file_types()) else { return false };
+    let Some(app) = APP.get() else { return false };
     let mut e = engine();
     let now = now_ms();
     // Links already in the list (e.g. just taken over from the browser).
@@ -1739,30 +1828,9 @@ pub fn clipboard_offer(text: &str) {
             .any(|d| &d.url == l && now - d.added_ms < 10 * 60_000)
     });
     if links.is_empty() {
-        return;
+        return false;
     }
-    // Ask Before Downloading: the links go straight to the "new download"
-    // sheet (IDM's dialog), where Cancel drops them.
-    if setting_bool(KEY_ASK, true) {
-        drop(e);
-        for url in links {
-            let _ = add(AddOptions {
-                url,
-                source: "clipboard".into(),
-                start: true,
-                ..Default::default()
-            });
-        }
-        return;
-    }
-    let first = names::url_file_name(&links[0])
-        .map(|n| names::sanitize_file_name(&n))
-        .unwrap_or_else(|| "file".into());
-    let name = if links.len() > 1 {
-        format!("{first} and {} more", links.len() - 1)
-    } else {
-        first
-    };
+    let name = offer_name(&kind, &links);
     let id = new_id();
     e.offers.retain(|o| o.urls != links);
     e.offers.insert(
@@ -1772,6 +1840,7 @@ pub fn clipboard_offer(text: &str) {
             urls: links,
             name: name.clone(),
             at: now,
+            kind: kind.clone(),
         },
     );
     e.offers.truncate(3);
@@ -1782,20 +1851,22 @@ pub fn clipboard_offer(text: &str) {
         Activity {
             id: "dynis-dl-offer".into(),
             kind: "dyn-download-offer".into(),
-            priority: 4,
+            // Above the clipboard's own "Copied" pill.
+            priority: 6,
             started_ms: 0,
             expires_ms: None,
             lift_until_ms: None,
             signal: Some("transfer".into()),
-            icon: Some("download".into()),
+            icon: Some(if kind == "magnet" { "magnet" } else { "download" }.into()),
             title: format!("Download {name}?"),
             value: Some("Download".into()),
             detail: Some(id),
             progress: None,
             action: Some("panel:downloads".into()),
         },
-        20_000,
+        OFFER_SHOW_MS,
     );
+    true
 }
 
 // ── Commands ──
@@ -2364,18 +2435,26 @@ pub fn dl_offer_accept(id: String) -> Result<Vec<String>, String> {
     if let Some(app) = APP.get() {
         activities::end(app, "dynis-dl-offer");
     }
-    offer
-        .urls
-        .into_iter()
-        .map(|url| {
-            add(AddOptions {
-                url,
-                source: "clipboard".into(),
-                start: true,
-                ..Default::default()
+    match offer.kind.as_str() {
+        // The torrent's file list opens to pick from.
+        "magnet" => add_magnet(&offer.urls[0], "clipboard").map(|id| vec![id]),
+        // The quality list opens.
+        "video" => video::video_grab(offer.urls[0].clone(), None).map(|_| Vec::new()),
+        // Download was the answer: no "new download" sheet on top.
+        _ => offer
+            .urls
+            .into_iter()
+            .map(|url| {
+                add(AddOptions {
+                    url,
+                    source: "clipboard".into(),
+                    start: true,
+                    confirmed: true,
+                    ..Default::default()
+                })
             })
-        })
-        .collect()
+            .collect(),
+    }
 }
 
 #[tauri::command]
@@ -2391,6 +2470,38 @@ pub fn dl_offer_dismiss(id: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copied_links_offer_files_then_magnets_then_videos() {
+        let types = names::DEFAULT_TYPES;
+        let (k, l) = offer_links("see https://a.example/x/report.xlsx and https://a.example/b.pdf", types).unwrap();
+        assert_eq!((k.as_str(), l.len()), ("file", 2));
+        assert_eq!(offer_name(&k, &l), "report.xlsx and 1 more");
+        let magnet = "magnet:?xt=urn:btih:c12fe1c06bba254a9dc9f519b335aa7c1367a88a&dn=Some+Show";
+        let (k, l) = offer_links(&format!("'{magnet}'"), types).unwrap();
+        assert_eq!((k.as_str(), l[0].as_str()), ("magnet", magnet));
+        assert_eq!(offer_name(&k, &l), "Some Show");
+        let (k, _) = offer_links("https://www.youtube.com/watch?v=dQw4w9WgXcQ", types).unwrap();
+        assert_eq!(k, "video");
+        // An ordinary page, or plain text, offers nothing.
+        assert!(offer_links("https://example.com/blog/post", types).is_none());
+        assert!(offer_links("just some words", types).is_none());
+    }
+
+    #[test]
+    fn takeover_log_lines_name_the_site_not_the_address() {
+        let r = inbox::Request {
+            req_id: "r".into(),
+            url: "https://user:pw@lms.example.edu/pluginfile.php/1/Seating%20Charts.xlsx?forcedownload=1".into(),
+            filename: Some("Seating Charts.xlsx".into()),
+            cookies: Some("MoodleSession=secret".into()),
+            ..Default::default()
+        };
+        let s = request_summary(&r);
+        assert_eq!(s, "kind=file host=lms.example.edu ext=xlsx force=false");
+        let m = inbox::Request { req_id: "m".into(), url: "magnet:?xt=urn:btih:abc".into(), ..Default::default() };
+        assert_eq!(request_summary(&m), "kind=magnet host=- ext=- force=false");
+    }
 
     pub(crate) fn item(status: Status, size: Option<u64>, received: u64) -> Download {
         let mut d: Download = serde_json::from_value(serde_json::json!({

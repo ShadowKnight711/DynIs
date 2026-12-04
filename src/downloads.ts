@@ -168,6 +168,8 @@ export interface DownloadOffer {
 	urls: string[];
 	name: string;
 	at: number;
+	/** What the copied link is: files, a magnet or a video page. */
+	kind?: "file" | "magnet" | "video";
 }
 
 export interface DownloadsSnapshot {

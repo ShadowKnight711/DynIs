@@ -10,7 +10,7 @@ DynIs has its own download manager, built to replace Internet Download Manager (
 - **Queue:** 3 downloads at once by default; the rest wait. Move waiting downloads up and down in Settings → Downloads.
 - **Speed limit:** one for everything, and one per download. Each download has its own limit button in the island's Downloads view: click it to turn that download's cap on or off, and type the KB/s next to it. It works mid-download.
 - **Scheduler:** start the queue at one time and pause it at another, every day. When the queue finishes: do nothing, sleep, or shut down. Sleep and shut down show a 60-second countdown in the island that you can cancel, and only happen once.
-- **Copied links:** copy a link to a file (zip, iso, exe, mp4…) and the island asks "Download …?". Turn it off in Settings → Downloads.
+- **Copied links:** copy a link to a file (zip, iso, exe, mp4…), a magnet link or a video page (YouTube, Vimeo, reels, X posts…) and the island asks "Download …?" with **Download** and **Keep Copied** for 5 seconds. Turn it off in Settings → Downloads.
 - **Torrents:** magnet links and .torrent files, in the same queue (see below).
 - **Videos and music** from YouTube and most video sites, with a choice of quality (see below).
 
@@ -104,7 +104,7 @@ DynIs Downloads is meant to replace IDM, not work alongside it. It doesn't need 
 | --- | --- |
 | IDM Integration Module (browser extension) catches downloads | The DynIs extension 1.2 catches them and hands them to DynIs |
 | Advanced browser integration (hooks inside the browser) | Not copied: the extension does the same job without hooking other programs |
-| Clipboard monitoring | Copied links: the island asks "Download …?" |
+| Clipboard monitoring | Copied links, magnets and video pages: the island asks "Download …?" (Download / Keep Copied) |
 | Alt-click to skip, "Download with IDM" menu | Alt-click to skip, "Download with DynIs" menu |
 | Up to 32 connections, dynamic segmentation | 1–16 connections (8 default), dynamic splitting |
 | Resume, retries, queues, scheduler, speed limiter, categories | All of these |
