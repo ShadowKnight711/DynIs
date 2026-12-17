@@ -212,6 +212,8 @@ export const DL_KEYS = {
 	ask: "bloom-dl-ask",
 	videoOffer: "bloom-dl-video-offer",
 	videoBubble: "bloom-dl-video-bubble",
+	/** The downloads pill beside the island: "eta" (default), "speed" or "ring". */
+	pill: "bloom-dl-pill",
 	videoQuality: "bloom-dl-video-quality",
 	schedOn: "bloom-dl-sched-on",
 	schedStart: "bloom-dl-sched-start",
@@ -297,6 +299,8 @@ export function statusLine(d: DownloadItem): string {
 		case "paused":
 			return size ? `Paused · ${formatBytes(d.received)} of ${size}${d.resumable || d.received === 0 ? "" : " · restarts"}` : "Paused";
 		case "failed":
+			// Waiting to try again on its own: not a failure yet.
+			if (d.error && /Retrying in \d+ s$/.test(d.error)) return `Retrying · ${d.error}`;
 			return d.error ? `Failed · ${d.error}` : "Failed";
 		case "done":
 			return d.exists ? (size ?? "Done") : "Moved or deleted";
@@ -434,3 +438,12 @@ export function joinSavePath(dir: string, name: string): string {
 
 /** Duplicate Download choices (IDM's three). */
 export type DuplicateChoice = "number" | "overwrite" | "resume";
+
+/** Show in Pill: what the downloads pill beside the island shows. */
+export type PillMode = "eta" | "speed" | "ring";
+export function pillMode(v: unknown): PillMode {
+	return v === "speed" || v === "ring" ? v : "eta";
+}
+/** The downloads pill's width: smaller than the idle clock pill (120, or
+ *  104 with the 24-hour clock), at the same height. */
+export const DL_PILL_WIDTH = 100;

@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.5.5 (2026-12-17)
+- Huge downloads (80 GB and up) no longer freeze DynIs or slow the rest of the PC. The file on disk is now sparse, so Windows no longer writes zeros over the whole file before a connection can write far into it. A download that was stuck this way starts again cleanly.
+- Pausing a big download no longer freezes the app: a slow disk write can't hold up Pause or the progress shown any more.
+- More connections for bigger files: Connections per Download is now Auto by default (4 under 1 GB, 8 up to 10 GB, 10 over 10 GB, 20 over 50 GB, 25 over 100 GB). You can still pick a number, now up to 32. If a server limits connections, DynIs carries on with fewer instead of failing the download.
+- Downloads retry on their own: when a server is busy or rate-limits (HTTP 429), the network drops or the PC wakes from sleep, DynIs tries again after 2 s, 5 s, 15 s, 30 s, then every minute, and each part carries on where it stopped. It only stops for good on errors retrying can't fix (the file gone, the disk full). Pausing a download yourself stops the retries.
+- The downloads pill beside the island now shows a small ring and the percent with the time left ("42% · 12 min") all the time, without hovering. Settings → Downloads → Show in Pill: % and Time Left, % and Speed, or Ring Only. Paused shows "Paused", a wait to retry "Retrying 5 s" in amber, a failure a red "!". With several downloads the ring shows them all together, with a "+2" badge.
+- A download that won't fit on the drive says so before it starts ("Not enough space: this file needs … GB").
+- The downloads card that opens when you hover the downloads bubble now stays for 5 seconds after the pointer leaves, like the Downloads page, so its buttons are easy to reach.
+
 ## 2.5.1 (2026-12-05)
 - Copy a link and the island asks right away: **Download** or **Keep Copied** (the link stays on your clipboard to paste). It works for links to files, magnet links (the torrent's file list opens) and video pages such as YouTube, Vimeo, Instagram reels and X posts (the quality list opens). The question stays in the island for 5 seconds (and on the Downloads page for 30).
 - A browser download can no longer go missing: if DynIs doesn't confirm it has a download in time, the browser keeps and finishes it.

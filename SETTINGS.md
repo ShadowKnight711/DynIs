@@ -69,13 +69,14 @@ DynIs Downloads, the built-in download manager (Settings → Downloads). See `do
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `bloom-dl-connections` | `"1"`–`"16"` | `"8"` | Connections per download (Range requests, split on the fly). Servers without ranges always get one. |
+| `bloom-dl-connections` | `"auto"` or `"1"`–`"32"` | `"auto"` | Connections per download (Range requests, split on the fly). Auto: 4 under 1 GB, 8 up to 10 GB, 10 over 10 GB, 20 over 50 GB, 25 over 100 GB. Servers without ranges always get one. |
 | `bloom-dl-max-active` | `"1"`–`"10"` | `"3"` | Downloads running at once; the rest wait in the queue. |
 | `bloom-dl-folder` | path | `""` | Where downloads are saved. Empty = the Windows Downloads folder. |
 | `bloom-dl-categories` | `"true"` / `"false"` | `"true"` | Sort into `Videos`, `Music`, `Compressed`, `Programs`, `Documents` subfolders of the folder above. |
 | `bloom-dl-speed-limit-on` | `"true"` / `"false"` | `"false"` | Global speed limit on or off. Each download can also have its own cap (kept in its record). |
 | `bloom-dl-speed-limit` | KB/s number string | `"1024"` | The global cap, for all downloads together. |
 | `bloom-dl-clipboard` | `"true"` / `"false"` | `"true"` | Copied links to files of a listed type, magnet links and video pages show "Download …?" in the island with Download and Keep Copied. Reads the clipboard text only (copies marked private are skipped). |
+| `bloom-dl-pill` | `"eta"` / `"speed"` / `"ring"` | `"eta"` | Show in Pill: the downloads pill beside the island shows the percent and time left, the percent and speed, or only the ring. |
 | `bloom-dl-file-types` | space-separated extensions | built-in list | File types for copied links. `r0*` style patterns match `r00`, `r01`…  The extension has its own list in its options. |
 | `bloom-dl-takeover` | `"true"` / `"false"` | `"true"` | Accept downloads handed over by the browser extension (1.2+). Off = the browser keeps them. Links added by hand or "Download with DynIs" always work. |
 | `bloom-dl-sched-on` | `"true"` / `"false"` | `"false"` | Daily scheduler for the queue. |

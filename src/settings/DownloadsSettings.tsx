@@ -66,7 +66,7 @@ const DEFAULT_TYPES =
 /** The engine's settings, read like the backend reads them (with its defaults). */
 function useDlSettings() {
 	const read = (get: (k: string) => string | null) => ({
-		connections: Number(get(DL_KEYS.connections)) || 8,
+		connections: get(DL_KEYS.connections) && get(DL_KEYS.connections) !== "auto" ? String(Number(get(DL_KEYS.connections)) || 8) : "auto",
 		categories: get(DL_KEYS.categories) !== "false",
 		folder: get(DL_KEYS.folder) ?? "",
 		maxActive: Number(get(DL_KEYS.maxActive)) || 3,
@@ -79,6 +79,7 @@ function useDlSettings() {
 		duplicate: get(DL_KEYS.duplicate) || "ask",
 		videoOffer: get(DL_KEYS.videoOffer) !== "false",
 		videoBubble: get(DL_KEYS.videoBubble) === "true",
+		pill: get(DL_KEYS.pill) === "speed" || get(DL_KEYS.pill) === "ring" ? (get(DL_KEYS.pill) as string) : "eta",
 		videoQuality: get(DL_KEYS.videoQuality) || "best",
 		schedOn: get(DL_KEYS.schedOn) === "true",
 		schedStart: get(DL_KEYS.schedStart) || "02:00",
@@ -310,13 +311,25 @@ export function DownloadsSettings() {
 
 			<div className="setting-group-label setting-group-label--spaced">Engine</div>
 			<div className="setting-group">
-				<SettingRow icon={Layers} label="Connections per Download" desc="More connections are faster on most servers. Servers that don't allow parts get one.">
+				<SettingRow
+					icon={Layers}
+					label="Connections per Download"
+					desc="Auto uses more for bigger files: 4 under 1 GB, 8 up to 10 GB, 10 over 10 GB, 20 over 50 GB, 25 over 100 GB. Servers that don't allow parts get one."
+				>
 					<select className="settings-select" value={s.connections} onChange={(e) => set(DL_KEYS.connections, e.target.value)} aria-label="Connections per download">
-						{[1, 2, 4, 6, 8, 10, 12, 16].map((n) => (
-							<option key={n} value={n}>
+						<option value="auto">Auto</option>
+						{[1, 2, 4, 6, 8, 10, 12, 16, 20, 25, 32].map((n) => (
+							<option key={n} value={String(n)}>
 								{n}
 							</option>
 						))}
+					</select>
+				</SettingRow>
+				<SettingRow icon={Layers} label="Show in Pill" desc="The pill beside the island while files download">
+					<select className="settings-select" value={s.pill} onChange={(e) => set(DL_KEYS.pill, e.target.value)} aria-label="Show in pill">
+						<option value="eta">% and Time Left</option>
+						<option value="speed">% and Speed</option>
+						<option value="ring">Ring Only</option>
 					</select>
 				</SettingRow>
 				<SettingRow icon={ListOrdered} label="Downloads at Once" desc="The rest wait in the queue">

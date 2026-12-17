@@ -8,8 +8,8 @@
 export interface HoverIntent {
 	/** Pointer entered the trigger or the surface. */
 	enter(): void;
-	/** Pointer left the trigger or the surface. */
-	leave(): void;
+	/** Pointer left the trigger or the surface (closes after `closeMs`, or the given wait). */
+	leave(closeMs?: number): void;
 	/** Close at once and forget any pending open. */
 	closeNow(): void;
 	isOpen(): boolean;
@@ -54,7 +54,7 @@ export function createHoverIntent(
 				setOpen(true);
 			}, openMs);
 		},
-		leave() {
+		leave(wait = closeMs) {
 			clearOpen();
 			if (!open) return;
 			clearClose();
@@ -62,7 +62,7 @@ export function createHoverIntent(
 				closeTimer = null;
 				open = false;
 				setOpen(false);
-			}, closeMs);
+			}, wait);
 		},
 		closeNow() {
 			clearOpen();
@@ -88,7 +88,8 @@ export function hoverOpens(target: HoverTarget): "goal-card" | "music-player" | 
 	return null;
 }
 
-/** How long the open Downloads page stays after the pointer leaves it. */
+/** How long the open Downloads page, and the downloads card shown on
+ * hovering the downloads bubble, stay after the pointer leaves them. */
 export const DOWNLOADS_LINGER_MS = 5_000;
 
 /**

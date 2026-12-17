@@ -45,10 +45,10 @@ import {
 import { ShelfTypeIcon } from "./components/ShelfTypeIcon";
 import { WifiPanel } from "./components/WifiPanel";
 import { GoalPeek, GoalsPanel, overlapText } from "./components/GoalsPanel";
-import { createHoverIntent, createLinger, hoverOpens } from "./hoverIntent";
+import { createHoverIntent, createLinger, DOWNLOADS_LINGER_MS, hoverOpens } from "./hoverIntent";
 import { useGoals } from "./useGoals";
 import { DownloadsPanel, DownloadsPeek } from "./components/DownloadsPanel";
-import { isProtectedPage, sheetIsModal } from "./downloads";
+import { DL_PILL_WIDTH, isProtectedPage, pillMode, sheetIsModal, type PillMode } from "./downloads";
 import { managerSize } from "./downloadsTable";
 import { useDownloads, useUpdateStatus } from "./useDownloads";
 import { LiveCountdown } from "./components/LiveCountdown";
@@ -1818,7 +1818,9 @@ function App() {
 		setIsNotchHovered(false);
 		// The goal card closes too (this also runs when the backend reports the
 		// pointer left the now click-through window, where no mouseleave arrives).
-		goalCardIntent.closeNow();
+		// The downloads card stays its 5 s; the goal card closes at once.
+		if (peekKindRef.current === "downloads" && goalCardIntent.isOpen()) goalCardIntent.leave(DOWNLOADS_LINGER_MS);
+		else goalCardIntent.closeNow();
 		if (isOpenRef.current) {
 			const panel = asNotchPanel(bloomModeRef.current);
 			if (panel && rememberPanelEnabledRef.current) rememberPanelRef.current(panel);
@@ -3538,6 +3540,9 @@ function App() {
 	);
 
 	// ── Bubble row ──
+	// Settings → Downloads → Show in Pill.
+	const [dlPill, setDlPill] = useState<PillMode>(() => pillMode(localStorage.getItem("bloom-dl-pill")));
+	useSettingsSync({ "bloom-dl-pill": (v) => setDlPill(pillMode(v)) });
 	interface Bubble {
 		id: string;
 		label: string;
@@ -3613,7 +3618,49 @@ function App() {
 					setPeekKind("goal");
 					goalCardIntent.enter();
 				},
-				onLeave: () => goalCardIntent.leave()
+				onLeave: () => goalCardIntent.leave(cardCloseMs())
+			});
+			continue;
+		}
+		if (a.kind === "dyn-download" && dlPill !== "ring") {
+			// The downloads pill: a small ring and "42% · 12 min", always shown
+			// (no hover). Never wider than the goal timer pill.
+			const count = Number(a.detail) || 1;
+			const state = a.icon ?? "running";
+			activityBubbles.push({
+				id: a.id,
+				kind: "downloads",
+				label: `${a.title}${a.value ? ` · ${a.value}` : ""}. Open Downloads`,
+				signal: a.signal,
+				width: DL_PILL_WIDTH,
+				onHover: () => {
+					setPeekKind("downloads");
+					goalCardIntent.enter();
+				},
+				onLeave: () => goalCardIntent.leave(DOWNLOADS_LINGER_MS),
+				content: (
+					<span className="dl-pill">
+						<span className="dl-pill-ring">
+							{state === "failed" ? (
+								<span className="dl-pill-mark" aria-hidden="true">!</span>
+							) : (
+								<svg viewBox="0 0 20 20" aria-hidden="true">
+									<circle className="bubble-ring-track" cx="10" cy="10" r="8" />
+									<circle
+										className="bubble-ring-fill"
+										cx="10"
+										cy="10"
+										r="8"
+										strokeDasharray={`${Math.max(0, Math.min(1, a.progress ?? 0)) * 50.27} 50.27`}
+									/>
+								</svg>
+							)}
+							{count > 1 && <span className="dl-pill-badge">+{count - 1}</span>}
+						</span>
+						<span className="dl-pill-text">{a.value}</span>
+					</span>
+				),
+				onClick: () => handleActivityClick(a)
 			});
 			continue;
 		}
@@ -3635,7 +3682,7 @@ function App() {
 					setPeekKind("downloads");
 					goalCardIntent.enter();
 				},
-				onLeave: () => goalCardIntent.leave(),
+				onLeave: () => goalCardIntent.leave(DOWNLOADS_LINGER_MS),
 				content: (
 					<>
 						{a.progress != null ? (
@@ -3784,6 +3831,10 @@ function App() {
 	const goalCardIntent = useMemo(() => createHoverIntent(setGoalCardOpen), []);
 	// The same hover card shows the downloads when it grows out of their bubble.
 	const [peekKind, setPeekKind] = useState<"goal" | "downloads">("goal");
+	const peekKindRef = useRef(peekKind);
+	peekKindRef.current = peekKind;
+	// The downloads card waits 5 s after the pointer leaves, like the page.
+	const cardCloseMs = () => (peekKindRef.current === "downloads" ? DOWNLOADS_LINGER_MS : undefined);
 	// A captured download waits in the island's "new download" sheet: open the
 	// Downloads page and take the keyboard (Enter / Esc) while it shows.
 	const waitingCount = downloads.snap.items.reduce((n, d) => n + (d.confirm ? 1 : 0), 0);
@@ -3929,13 +3980,14 @@ function App() {
 
 	// Stuck-proofing for the goal card: Esc, the window losing focus, and a
 	// watchdog that closes it once neither the bubble nor the card has been
-	// under the pointer for 1.5s (a missed mouseleave can't leave it open).
+	// under the pointer for 1.5 s, 5 s for the downloads card (a missed
+	// mouseleave can't leave it open).
 	useEffect(() => {
 		if (!goalCardOpen) return;
 		let lastSeen = Date.now();
 		const watchdog = window.setInterval(() => {
 			if (document.querySelector(".goal-card:hover, .goal-bubble:hover, .dl-bubble:hover")) lastSeen = Date.now();
-			else if (Date.now() - lastSeen > 1500) goalCardIntent.closeNow();
+			else if (Date.now() - lastSeen > (peekKindRef.current === "downloads" ? DOWNLOADS_LINGER_MS : 1500)) goalCardIntent.closeNow();
 		}, 300);
 		const onKey = (e: KeyboardEvent) => {
 			if (e.key === "Escape") goalCardIntent.closeNow();
@@ -6006,7 +6058,7 @@ function App() {
 								exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.97, transition: { duration: 0.12 } }}
 								transition={reduceMotion ? REDUCED_TRANSITION : ISLAND_SPRING}
 								onMouseEnter={() => goalCardIntent.enter()}
-								onMouseLeave={() => goalCardIntent.leave()}
+								onMouseLeave={() => goalCardIntent.leave(cardCloseMs())}
 								onAnimationComplete={() => reportNotchRect.current()}
 							>
 								{peekKind === "downloads" ? (

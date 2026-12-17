@@ -160,9 +160,33 @@ pub fn eta_secs(received: u64, size: Option<u64>, speed: u64) -> Option<u64> {
     (speed > 0 && size >= received).then(|| (size - received).div_ceil(speed))
 }
 
+const GB: u64 = 1_000_000_000;
+
+/// Connections for "Auto": more for bigger files.
+/// Under 1 GB 4, up to 10 GB 8, over 10 GB 10, over 50 GB 20, over 100 GB 25.
+pub fn auto_connections(size: Option<u64>) -> usize {
+    match size.unwrap_or(0) {
+        s if s > 100 * GB => 25,
+        s if s > 50 * GB => 20,
+        s if s > 10 * GB => 10,
+        s if s >= GB => 8,
+        _ => 4,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auto_connections_grow_with_the_file() {
+        assert_eq!(auto_connections(None), 4);
+        assert_eq!(auto_connections(Some(500_000_000)), 4);
+        assert_eq!(auto_connections(Some(5 * GB)), 8);
+        assert_eq!(auto_connections(Some(20 * GB)), 10);
+        assert_eq!(auto_connections(Some(86 * GB)), 20);
+        assert_eq!(auto_connections(Some(150 * GB)), 25);
+    }
 
     #[test]
     fn cuts_a_file_into_equal_segments() {

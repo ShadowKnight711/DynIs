@@ -122,3 +122,23 @@ describe("Downloads page linger", () => {
 		expect(linger.pending()).toBe(false);
 	});
 });
+
+describe("Downloads card linger", () => {
+	test("the card from the downloads bubble stays 5 s after the pointer leaves", () => {
+		const { clock, advance } = fakeClock();
+		const log: boolean[] = [];
+		const intent = createHoverIntent((open) => log.push(open), {}, clock);
+		intent.enter();
+		advance(200);
+		expect(log).toEqual([true]);
+		intent.leave(DOWNLOADS_LINGER_MS);
+		advance(4_500);
+		expect(log).toEqual([true]);
+		intent.enter(); // back over the card
+		advance(10_000);
+		expect(log).toEqual([true]);
+		intent.leave(DOWNLOADS_LINGER_MS);
+		advance(DOWNLOADS_LINGER_MS);
+		expect(log).toEqual([true, false]);
+	});
+});

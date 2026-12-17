@@ -2138,3 +2138,72 @@ span.dlm-twisty { cursor: default; }
 /* Every sheet closes with × (top right), as well as Esc and a press outside. */
 .dl-sheet-close { flex-shrink: 0; margin-left: auto; }
 .dl-sheet-head .dl-sheet-spacer { flex: 1; }
+
+/* ── Downloads pill: a small ring and "42% · 12 min", always shown.
+   Tabular digits so the text doesn't jitter; never wider than the goal pill. ── */
+.dl-pill {
+	position: relative;
+	z-index: 2;
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	padding: 0 7px 0 6px;
+	max-width: 100%;
+	box-sizing: border-box;
+	font: 600 11px/1 var(--font-text);
+	letter-spacing: -0.01em;
+	font-variant-numeric: tabular-nums;
+	color: var(--label);
+	white-space: nowrap;
+}
+.dl-pill-ring {
+	position: relative;
+	flex: none;
+	display: inline-flex;
+	width: 15px;
+	height: 15px;
+	color: var(--sig, var(--label));
+}
+.dl-pill-ring svg {
+	width: 15px;
+	height: 15px;
+	rotate: -90deg;
+}
+.dl-pill-ring .bubble-ring-track,
+.dl-pill-ring .bubble-ring-fill {
+	stroke-width: 3;
+}
+.dl-pill-mark {
+	display: grid;
+	place-items: center;
+	width: 16px;
+	height: 16px;
+	border-radius: 50%;
+	background: var(--signal-alert);
+	color: #fff;
+	font: 800 11px/1 var(--font-text);
+}
+.dl-pill-badge {
+	position: absolute;
+	top: -6px;
+	right: -9px;
+	min-width: 14px;
+	height: 13px;
+	padding: 0 3px;
+	box-sizing: border-box;
+	border-radius: 7px;
+	background: var(--sig, var(--signal-transfer));
+	color: #fff;
+	font: 700 9px/13px var(--font-text);
+	text-align: center;
+}
+.dl-pill-text {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+@media (prefers-reduced-motion: reduce) {
+	.dl-pill-ring .bubble-ring-fill {
+		transition: none;
+	}
+}

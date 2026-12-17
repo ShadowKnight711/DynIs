@@ -359,18 +359,26 @@ async fn pump(ctx: &Ctx, idx: usize, mut resp: reqwest::Response) -> Result<bool
         if job.stop.load(Ordering::Relaxed) {
             return Err(DlError::Stopped);
         }
+        // Where to write, under the lock; the write itself outside it, so a
+        // slow disk never holds up Pause or the progress the window shows.
+        let (pos, n) = {
+            let segs = job.segs.lock().unwrap_or_else(|e| e.into_inner());
+            let s = &segs[idx];
+            (s.pos(), (chunk.len() as u64).min(s.remaining()) as usize)
+        };
+        if n > 0 {
+            file.seek(SeekFrom::Start(pos))
+                .and_then(|_| file.write_all(&chunk[..n]))
+                .map_err(|e| DlError::Fatal(format!("Couldn't write the file: {e}")))?;
+        }
         let (written, complete) = {
             let mut segs = job.segs.lock().unwrap_or_else(|e| e.into_inner());
             let s = &mut segs[idx];
-            let room = s.remaining();
-            let n = (chunk.len() as u64).min(room) as usize;
-            if n > 0 {
-                file.seek(SeekFrom::Start(s.pos()))
-                    .and_then(|_| file.write_all(&chunk[..n]))
-                    .map_err(|e| DlError::Fatal(format!("Couldn't write the file: {e}")))?;
-                s.done += n as u64;
-            }
-            (n as u64, s.is_complete())
+            // Another connection may have taken over this segment's tail
+            // meanwhile: the bytes written there are the same either way.
+            let n = (n as u64).min(s.remaining());
+            s.done += n;
+            (n, s.is_complete())
         };
         if written > 0 {
             progressed = true;
@@ -385,6 +393,70 @@ async fn pump(ctx: &Ctx, idx: usize, mut resp: reqwest::Response) -> Result<bool
         if complete {
             return Ok(true);
         }
+    }
+}
+
+/// Marks a file sparse (NTFS): space is only used where data is written, and
+/// a write far past the end needs no zero-filling first. Best effort.
+#[cfg(windows)]
+pub(crate) fn set_sparse(f: &std::fs::File) -> bool {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::IO::DeviceIoControl;
+    const FSCTL_SET_SPARSE: u32 = 0x0009_00C4;
+    let mut returned = 0u32;
+    unsafe {
+        DeviceIoControl(
+            HANDLE(f.as_raw_handle()),
+            FSCTL_SET_SPARSE,
+            None,
+            0,
+            None,
+            0,
+            Some(&mut returned),
+            None,
+        )
+        .is_ok()
+    }
+}
+
+/// Bytes free for this user on the drive holding `dir`.
+#[cfg(windows)]
+pub(crate) fn free_space(dir: &std::path::Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    let wide: Vec<u16> = dir.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    let mut free = 0u64;
+    unsafe {
+        windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
+            windows::core::PCWSTR(wide.as_ptr()),
+            Some(&mut free),
+            None,
+            None,
+        )
+        .ok()?;
+    }
+    Some(free)
+}
+
+#[cfg(not(windows))]
+pub(crate) fn free_space(_dir: &std::path::Path) -> Option<u64> {
+    None
+}
+
+#[cfg(not(windows))]
+pub(crate) fn set_sparse(_f: &std::fs::File) -> bool {
+    false
+}
+
+/// Whether a failed connection is the server turning away one connection
+/// too many (worth carrying on with fewer), not the file or the disk failing.
+fn fewer_connections_help(e: &DlError) -> bool {
+    match e {
+        DlError::Transient(_) => true,
+        // While other connections still work, a refusal (403) is the server's
+        // connection limit, not an expired link.
+        DlError::Fatal(m) => m == "The server stopped serving parts of the file" || m.starts_with("The server refused"),
+        DlError::Stopped => false,
     }
 }
 
@@ -406,21 +478,44 @@ pub async fn run(
     prepare: impl FnOnce(&Probe) -> Result<(PathBuf, String, Option<Vec<Segment>>), String>,
 ) -> Result<(Outcome, PathBuf), DlError> {
     let probe = probe(&target, &job).await?;
+    // 0 = Auto: the file's size decides (more connections for bigger files).
+    let connections = if connections == 0 { segments::auto_connections(probe.size) } else { connections };
     let (dir, name, kept) = prepare(&probe).map_err(DlError::Fatal)?;
     std::fs::create_dir_all(&dir)
         .map_err(|e| DlError::Fatal(format!("Couldn't create the folder: {e}")))?;
     let part = part_path(&dir, &name);
     let fresh = kept.is_none();
     let segs = match kept {
-        Some(k) => k,
+        Some(k) => {
+            // A part file from an older DynIs may not be sparse yet.
+            if let Ok(f) = std::fs::OpenOptions::new().write(true).open(&part) {
+                set_sparse(&f);
+            }
+            k
+        }
         None => {
-            // Start over: an empty part file of the right size.
+            // A sparse file reserves nothing: check the disk has room first,
+            // so a full disk shows now instead of halfway through.
+            if let (Some(size), Some(free)) = (probe.size, free_space(&dir)) {
+                if size > free {
+                    return Err(DlError::Fatal(format!(
+                        "Not enough space: this file needs {:.1} GB and the drive has {:.1} GB free",
+                        size as f64 / 1e9,
+                        free as f64 / 1e9
+                    )));
+                }
+            }
+            // Start over: an empty part file of the right size. Sparse, so a
+            // connection writing far into a huge file (80 GB) doesn't make
+            // Windows zero-fill everything before it first, which froze
+            // DynIs and the disk for minutes.
             let f = std::fs::OpenOptions::new()
                 .create(true)
                 .write(true)
                 .truncate(true)
                 .open(&part)
                 .map_err(|e| DlError::Fatal(format!("Couldn't create the file: {e}")))?;
+            set_sparse(&f);
             if let Some(size) = probe.size {
                 let _ = f.set_len(size);
             }
@@ -476,7 +571,7 @@ pub async fn run(
             let _ = tx.send((idx, r));
         });
     };
-    let max = if probe.ranges { connections.max(1) } else { 1 };
+    let mut max = if probe.ranges { connections.max(1) } else { 1 };
     let mut failure: Option<DlError> = None;
     loop {
         // Fill free connections: idle segments first, then split busy ones.
@@ -525,6 +620,19 @@ pub async fn run(
             break;
         };
         busy[idx] = false;
+        let others = busy.iter().any(|b| *b);
+        let result = match result {
+            // A server that limits connections refuses the extra ones (429,
+            // 503, a full response instead of a part): carry on with one
+            // fewer; the refused part is picked up by the connections left.
+            Err(e) if others && fewer_connections_help(&e) => {
+                max = max.saturating_sub(1).max(1);
+                *job.last_error.lock().unwrap_or_else(|x| x.into_inner()) =
+                    Some(format!("The server limits connections: using {max}"));
+                Ok(())
+            }
+            r => r,
+        };
         if let Err(e) = result {
             if failure.is_none() {
                 // One connection gave up: stop the rest, keep what is written.
@@ -575,6 +683,35 @@ pub fn status_after(stopped_as: Option<Status>, err: &DlError) -> Status {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(windows)]
+    fn huge_part_files_are_sparse_and_cost_no_disk() {
+        let path = std::env::temp_dir().join(format!("dynis-sparse-{}.part", std::process::id()));
+        let f = std::fs::OpenOptions::new().create(true).write(true).truncate(true).open(&path).unwrap();
+        assert!(set_sparse(&f));
+        // 80 GB, and a write near its end, return at once.
+        let started = std::time::Instant::now();
+        f.set_len(80 * 1024 * 1024 * 1024).unwrap();
+        let mut w = &f;
+        w.seek(SeekFrom::Start(80 * 1024 * 1024 * 1024 - 4)).unwrap();
+        w.write_all(b"done").unwrap();
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        drop(f);
+        let _ = std::fs::remove_file(&path);
+        assert!(free_space(&std::env::temp_dir()).is_some_and(|b| b > 0));
+    }
+
+    #[test]
+    fn refused_extra_connections_mean_fewer_not_a_failed_download() {
+        assert!(fewer_connections_help(&DlError::Transient("HTTP 429".into())));
+        assert!(fewer_connections_help(&DlError::Fatal("The server stopped serving parts of the file".into())));
+        assert!(fewer_connections_help(&classify_status(403)));
+        assert!(fewer_connections_help(&classify_status(503)));
+        assert!(!fewer_connections_help(&classify_status(404)));
+        assert!(!fewer_connections_help(&DlError::Fatal("Couldn't write the file: disk full".into())));
+        assert!(!fewer_connections_help(&DlError::Stopped));
+    }
 
     #[test]
     fn reads_the_size_from_content_range() {

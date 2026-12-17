@@ -63,8 +63,13 @@ fn setting_num(key: &str, default: u64, min: u64, max: u64) -> u64 {
         .unwrap_or(default)
         .clamp(min, max)
 }
+/// Connections per download: a number from Settings, or 0 for Auto (the
+/// default: 4 for small files up to 25 for files over 100 GB).
 pub fn connections_setting() -> usize {
-    setting_num(KEY_CONNECTIONS, 8, 1, 16) as usize
+    match setting(KEY_CONNECTIONS).as_deref().map(str::trim) {
+        None | Some("") | Some("auto") => 0,
+        Some(_) => setting_num(KEY_CONNECTIONS, 8, 1, 32) as usize,
+    }
 }
 fn max_active() -> usize {
     setting_num(KEY_MAX_ACTIVE, 3, 1, 10) as usize
@@ -385,6 +390,8 @@ impl Job {
 #[derive(Default)]
 struct Live {
     speed: f64,
+    /// The speed smoothed over about 5 s: the pill's time left.
+    slow: f64,
     last_received: u64,
     last_at: i64,
 }
@@ -405,6 +412,58 @@ pub(crate) struct Engine {
     last_emitted: Option<Snapshot>,
     data_dir: Option<PathBuf>,
     item_limit_kbps: Option<u64>,
+    /// Downloads that failed for a reason that passes (the server busy, the
+    /// network gone): when each tries again on its own.
+    retries: HashMap<String, Retry>,
+}
+
+/// An automatic retry: how many in a row without progress, when the next
+/// one starts, and how much had arrived at the last try.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Retry {
+    attempt: u32,
+    at: i64,
+    received: u64,
+}
+
+/// The wait before automatic retry `attempt` (1-based): 2 s, 5 s, 15 s,
+/// 30 s, then every 60 s. It never gives up on a passing failure.
+fn retry_delay_ms(attempt: u32) -> i64 {
+    match attempt {
+        0 | 1 => 2_000,
+        2 => 5_000,
+        3 => 15_000,
+        4 => 30_000,
+        _ => 60_000,
+    }
+}
+
+/// Whether a failure is worth trying again on its own: the server or the
+/// network having a moment, not a missing file or a full disk.
+fn retries_on_its_own(err: &worker::DlError, had_data: bool) -> bool {
+    match err {
+        worker::DlError::Transient(_) => true,
+        // A server that served parts before and now refuses: usually its
+        // rate limit (gofile and others), not the link being gone.
+        worker::DlError::Fatal(m) => {
+            had_data && (m == "The server stopped serving parts of the file" || m.starts_with("The server refused"))
+        }
+        worker::DlError::Stopped => false,
+    }
+}
+
+/// Next state of a download's automatic retry after a failure. Each chunk
+/// resumes where it stopped (the segments are kept); new data since the
+/// last try starts the waits from 2 s again.
+fn next_retry(prev: Option<Retry>, received: u64, now: i64) -> Retry {
+    let mut r = prev.unwrap_or_default();
+    if received > r.received {
+        r.attempt = 0;
+    }
+    r.attempt += 1;
+    r.received = received;
+    r.at = now + retry_delay_ms(r.attempt);
+    r
 }
 
 static ENGINE: OnceLock<Mutex<Engine>> = OnceLock::new();
@@ -949,6 +1008,7 @@ async fn run_job(app: AppHandle, id: String, job: Arc<Job>) {
     let removed = job.removed.load(Ordering::Relaxed);
     let segs = job.segs.lock().unwrap_or_else(|x| x.into_inner()).clone();
     let mut finished: Option<(String, bool, String)> = None;
+    let mut auto_retry: Option<(String, u64, String)> = None;
     if removed {
         // Cancelled: its part file goes too.
         if let Ok((_, part)) = &result {
@@ -986,6 +1046,7 @@ async fn run_job(app: AppHandle, id: String, job: Arc<Job>) {
                         d.final_url = Some(outcome.final_url);
                         d.resumable = outcome.resumable;
                         finished = Some((d.id.clone(), true, d.file_name.clone()));
+                        auto_retry = None;
                     }
                     Err(err) => {
                         d.status = Status::Failed;
@@ -1005,9 +1066,24 @@ async fn run_job(app: AppHandle, id: String, job: Arc<Job>) {
                 if d.status == Status::Failed {
                     d.error = Some(err.message());
                     finished = Some((d.id.clone(), false, d.file_name.clone()));
+                    if d.torrent.is_none() && d.video.is_none() && retries_on_its_own(&err, d.received > 0) {
+                        auto_retry = Some((d.id.clone(), d.received, err.message()));
+                    }
                 }
             }
         }
+    }
+    // A passing failure: try again on its own after a wait, instead of
+    // leaving it for the user to resume.
+    if let Some((rid, received, msg)) = auto_retry {
+        let e = &mut *e;
+        let r = next_retry(e.retries.get(&rid).copied(), received, now_ms());
+        e.retries.insert(rid.clone(), r);
+        if let Some(d) = e.items.iter_mut().find(|d| d.id == rid) {
+            d.error = Some(format!("{msg}. Retrying in {} s", retry_delay_ms(r.attempt) / 1000));
+        }
+        // Not a failure to announce: it carries on by itself.
+        finished = None;
     }
     if let Some((_, true, _)) = &finished {
         e.finished_since_idle = true;
@@ -1430,6 +1506,63 @@ pub fn island_summary(items: &[(Status, Option<u64>, u64, f64, &str)]) -> Option
     Some(IslandSummary { title, value, progress, count: unfinished.len(), running: !active.is_empty() || queued > 0 })
 }
 
+/// Settings → Downloads → Show in Pill: "eta" (percent and time left, the
+/// default), "speed" (percent and speed) or "ring" (the ring only).
+pub const KEY_PILL: &str = "bloom-dl-pill";
+
+/// What the downloads pill beside the island shows, always (no hover).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pill {
+    pub text: String,
+    /// running, retrying, waiting, paused or failed.
+    pub state: &'static str,
+}
+
+/// "<1 min", "12 min", "3h 05m", "2d 4h".
+pub fn format_eta(secs: u64) -> String {
+    match secs {
+        s if s < 60 => "<1 min".into(),
+        s if s < 3_600 => format!("{} min", s / 60),
+        s if s < 86_400 => format!("{}h {:02}m", s / 3_600, (s % 3_600) / 60),
+        s => format!("{}d {}h", s / 86_400, (s % 86_400) / 3_600),
+    }
+}
+
+/// The pill from (status, size, received, speed smoothed over ~5 s) of each
+/// download, and the seconds to the soonest automatic retry.
+pub fn pill(rows: &[(Status, Option<u64>, u64, f64)], retry_in: Option<i64>, mode: &str) -> Option<Pill> {
+    let unfinished: Vec<_> = rows.iter().filter(|r| r.0 != Status::Done).collect();
+    if unfinished.is_empty() {
+        return None;
+    }
+    let running: Vec<_> = unfinished.iter().filter(|r| r.0 == Status::Downloading).collect();
+    if !running.is_empty() {
+        let known = running.iter().all(|r| r.1.is_some_and(|s| s > 0));
+        let total: u64 = running.iter().map(|r| r.1.unwrap_or(0)).sum();
+        let got: u64 = running.iter().map(|r| r.2.min(r.1.unwrap_or(0))).sum();
+        let speed: f64 = running.iter().map(|r| r.3).sum();
+        let pct = known.then(|| ((got as f64 / total.max(1) as f64) * 100.0).floor().min(100.0) as u32);
+        let rate = format!("{}/s", crate::activities::downloads::format_bytes(speed as u64));
+        let text = match (mode, pct) {
+            ("ring", _) => String::new(),
+            ("speed", Some(p)) => format!("{p}%\u{2009}·\u{2009}{rate}"),
+            (_, None) => rate,
+            (_, Some(p)) if speed >= 1024.0 => {
+                format!("{p}%\u{2009}·\u{2009}{}", format_eta((total.saturating_sub(got) as f64 / speed) as u64))
+            }
+            (_, Some(p)) => format!("{p}%"),
+        };
+        return Some(Pill { text, state: "running" });
+    }
+    let has = |st: Status| unfinished.iter().any(|r| r.0 == st);
+    Some(match retry_in {
+        Some(secs) if has(Status::Failed) => Pill { text: format!("Retrying {} s", secs.max(1)), state: "retrying" },
+        _ if has(Status::Queued) => Pill { text: "Waiting".into(), state: "waiting" },
+        _ if has(Status::Paused) => Pill { text: "Paused".into(), state: "paused" },
+        _ => Pill { text: "Failed".into(), state: "failed" },
+    })
+}
+
 fn update_activity(app: &AppHandle, e: &Engine) {
     let rows: Vec<(Status, Option<u64>, u64, f64, &str)> = e
         .items
@@ -1445,6 +1578,34 @@ fn update_activity(app: &AppHandle, e: &Engine) {
             (d.status, d.size, received, speed, d.file_name.as_str())
         })
         .collect();
+    let now = now_ms();
+    let pill_rows: Vec<(Status, Option<u64>, u64, f64)> = e
+        .items
+        .iter()
+        .filter(|d| !d.confirm)
+        .map(|d| {
+            let received = e.jobs.get(&d.id).map(|j| j.received.load(Ordering::Relaxed)).unwrap_or(d.received);
+            (d.status, d.size, received, e.live.get(&d.id).map(|l| l.slow).unwrap_or(0.0))
+        })
+        .collect();
+    let retry_in = e
+        .retries
+        .iter()
+        .filter(|(id, _)| e.items.iter().any(|d| &d.id == *id && d.status == Status::Failed))
+        .map(|(_, r)| (r.at - now + 999) / 1000)
+        .min();
+    let mode = setting(KEY_PILL).unwrap_or_else(|| "eta".into());
+    let pill = pill(&pill_rows, retry_in, &mode).map(|p| {
+        // The text changes at most once a second (the same state).
+        static LAST: Mutex<(i64, &str, String)> = Mutex::new((0, "", String::new()));
+        let mut last = LAST.lock().unwrap_or_else(|x| x.into_inner());
+        if last.1 == p.state && now - last.0 < 1_000 {
+            Pill { text: last.2.clone(), ..p }
+        } else {
+            *last = (now, p.state, p.text.clone());
+            p
+        }
+    });
     match island_summary(&rows) {
         None => activities::end(app, "dynis-dl"),
         Some(sum) => activities::upsert(
@@ -1456,10 +1617,19 @@ fn update_activity(app: &AppHandle, e: &Engine) {
                 started_ms: 0,
                 expires_ms: None,
                 lift_until_ms: None,
-                signal: Some(if sum.running { "transfer" } else { "none" }.into()),
-                icon: Some(if sum.running { "download" } else { "pause" }.into()),
+                // Blue running, amber retrying, red failed, grey paused or waiting.
+                signal: Some(
+                    match pill.as_ref().map(|p| p.state) {
+                        Some("running") => "transfer",
+                        Some("retrying") => "timer",
+                        Some("failed") => "alert",
+                        _ => "none",
+                    }
+                    .into(),
+                ),
+                icon: Some(pill.as_ref().map(|p| p.state).unwrap_or("paused").into()),
                 title: sum.title,
-                value: Some(sum.value),
+                value: Some(pill.as_ref().map(|p| p.text.clone()).filter(|t| !t.is_empty()).unwrap_or(sum.value)),
                 detail: Some(sum.count.to_string()),
                 progress: sum.progress,
                 action: Some("panel:downloads".into()),
@@ -1525,6 +1695,7 @@ fn tick(app: &AppHandle, sched: &mut schedule::Tracker) {
                 } else {
                     live.speed * 0.6 + instant * 0.4
                 };
+                live.slow = if live.slow == 0.0 { instant } else { live.slow * 0.9 + instant * 0.1 };
                 live.last_received = received;
                 live.last_at = now;
             }
@@ -1544,6 +1715,34 @@ fn tick(app: &AppHandle, sched: &mut schedule::Tracker) {
                     d.error = err;
                 }
             }
+        }
+        // Back from sleep (the tick stood still for a while): retry now.
+        static LAST_TICK: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+        let last = LAST_TICK.swap(now, Ordering::Relaxed);
+        if last > 0 && now - last > 20_000 {
+            for r in e.retries.values_mut() {
+                r.at = r.at.min(now);
+            }
+        }
+        // Automatic retries that are due go back in the queue. One the user
+        // paused, resumed or removed in the meantime is forgotten.
+        let due: Vec<String> = e.retries.iter().filter(|(_, r)| r.at <= now).map(|(id, _)| id.clone()).collect();
+        for id in due {
+            match e.items.iter_mut().find(|d| d.id == id) {
+                Some(d) if d.status == Status::Failed => {
+                    d.status = Status::Queued;
+                    e.dirty = true;
+                }
+                Some(_) => {}
+                None => {
+                    e.retries.remove(&id);
+                }
+            }
+        }
+        e.retries.retain(|id, _| e.items.iter().any(|d| &d.id == id && matches!(d.status, Status::Failed | Status::Queued | Status::Downloading)));
+        if e.dirty {
+            pump(e);
+            emit(e);
         }
         let running = !e.jobs.is_empty();
         e.offers.retain(|o| now - o.at < OFFER_MS);
@@ -1942,6 +2141,11 @@ pub fn dl_pause(id: String) -> Result<(), String> {
             Some(j) => j.stop_as(Some(Status::Paused)),
             None if matches!(d.status, Status::Queued | Status::Downloading) => {
                 d.status = Status::Paused
+            }
+            // Waiting to retry on its own: Pause stops that.
+            None if d.status == Status::Failed && e.retries.remove(&d.id).is_some() => {
+                d.status = Status::Paused;
+                d.error = None;
             }
             None => {}
         }
@@ -2470,6 +2674,48 @@ pub fn dl_offer_dismiss(id: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pill_says_percent_and_time_left_without_hovering() {
+        let gb = 1_000_000_000u64;
+        // 42% of 80 GB, 10 MB/s: 46 GB left, 1h 16m.
+        let rows = [(Status::Downloading, Some(80 * gb), 34 * gb, 10_000_000.0)];
+        let p = pill(&rows, None, "eta").unwrap();
+        assert_eq!((p.text.as_str(), p.state), ("42%\u{2009}·\u{2009}1h 16m", "running"));
+        assert!(pill(&rows, None, "speed").unwrap().text.starts_with("42%\u{2009}·\u{2009}"));
+        assert_eq!(pill(&rows, None, "ring").unwrap().text, "");
+        // Stalled: just the percent.
+        assert_eq!(pill(&[(Status::Downloading, Some(100), 50, 0.0)], None, "eta").unwrap().text, "50%");
+        assert_eq!(pill(&[(Status::Paused, Some(100), 50, 0.0)], None, "eta").unwrap().text, "Paused");
+        let p = pill(&[(Status::Failed, Some(100), 50, 0.0)], Some(5), "eta").unwrap();
+        assert_eq!((p.text.as_str(), p.state), ("Retrying 5 s", "retrying"));
+        assert_eq!(pill(&[(Status::Failed, Some(100), 50, 0.0)], None, "eta").unwrap().state, "failed");
+        assert!(pill(&[(Status::Done, Some(1), 1, 0.0)], None, "eta").is_none());
+        assert_eq!(format_eta(30), "<1 min");
+        assert_eq!(format_eta(12 * 60), "12 min");
+        assert_eq!(format_eta(26 * 3_600 + 60), "1d 2h");
+    }
+
+    #[test]
+    fn passing_failures_retry_on_their_own_with_growing_waits() {
+        use worker::DlError;
+        assert!(retries_on_its_own(&DlError::Transient("The server answered HTTP 429".into()), false));
+        assert!(retries_on_its_own(&DlError::Fatal("The server stopped serving parts of the file".into()), true));
+        assert!(!retries_on_its_own(&DlError::Fatal("The file isn't on the server any more".into()), true));
+        assert!(!retries_on_its_own(&DlError::Fatal("Couldn't write the file: disk full".into()), true));
+        assert!(!retries_on_its_own(&DlError::Stopped, true));
+        let waits: Vec<i64> = (1..=7).map(retry_delay_ms).collect();
+        assert_eq!(waits, vec![2_000, 5_000, 15_000, 30_000, 60_000, 60_000, 60_000]);
+        // It never gives up; no new data keeps the 60 s wait.
+        let mut r = None;
+        for _ in 0..100 {
+            r = Some(next_retry(r, 100, 0));
+        }
+        assert_eq!(r.unwrap().at, 60_000);
+        // New data since the last try: the waits start from 2 s again.
+        let again = next_retry(r, 200, 1_000);
+        assert_eq!((again.attempt, again.at), (1, 3_000));
+    }
 
     #[test]
     fn copied_links_offer_files_then_magnets_then_videos() {

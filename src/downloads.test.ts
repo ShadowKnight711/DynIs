@@ -134,3 +134,25 @@ describe("the new download sheet", () => {
 		expect(fileIcon({ category: "Videos", torrent: {} as never })).toBe(Magnet);
 	});
 });
+
+describe("Downloads pill", () => {
+	test("is smaller than the idle clock pill, and Show in Pill defaults to % and time left", async () => {
+		const { DL_PILL_WIDTH, pillMode } = await import("./downloads");
+		const src = await Bun.file(new URL("./App.tsx", import.meta.url)).text();
+		// The idle clock pill: (isPill ? 120 : 140) less the 24-hour trim.
+		const idle = src.match(/let w = \(isPill \? (\d+) : (\d+)\) - clock24hTrim/);
+		const trim = src.match(/const clock24hTrim = timeFormat24h \? (\d+) : 0/);
+		expect(idle && trim).toBeTruthy();
+		const smallestClock = Math.min(Number(idle![1]), Number(idle![2])) - Number(trim![1]);
+		expect(DL_PILL_WIDTH).toBeLessThan(smallestClock);
+		expect(src).toContain("width: DL_PILL_WIDTH");
+		expect(pillMode(null)).toBe("eta");
+		const { statusLine } = await import("./downloads");
+		const base = { status: "failed", received: 0, size: null } as any;
+		expect(statusLine({ ...base, error: "The server answered HTTP 429. Retrying in 5 s" })).toBe("Retrying · The server answered HTTP 429. Retrying in 5 s");
+		expect(statusLine({ ...base, error: "The file isn't on the server any more" })).toStartWith("Failed · ");
+		expect(pillMode("speed")).toBe("speed");
+		expect(pillMode("ring")).toBe("ring");
+		expect(pillMode("nonsense")).toBe("eta");
+	});
+});
