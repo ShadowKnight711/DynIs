@@ -88,9 +88,14 @@ export function hoverOpens(target: HoverTarget): "goal-card" | "music-player" | 
 	return null;
 }
 
-/** How long the open Downloads page, and the downloads card shown on
- * hovering the downloads bubble, stay after the pointer leaves them. */
-export const DOWNLOADS_LINGER_MS = 5_000;
+/** How long the open Downloads page stays after the pointer leaves it
+ * (while the pointer is on it, it never closes). The small downloads card
+ * from the pill closes sooner (DOWNLOADS_CARD_CLOSE_MS). */
+export const DOWNLOADS_LINGER_MS = 3_000;
+
+/** How long the small downloads card from the pill stays after the pointer
+ * leaves it. */
+export const DOWNLOADS_CARD_CLOSE_MS = 1_000;
 
 /**
  * A grace period after the pointer leaves a surface: `leave(close)` closes it

@@ -156,3 +156,19 @@ describe("Downloads pill", () => {
 		expect(pillMode("nonsense")).toBe("eta");
 	});
 });
+
+describe("Refresh Download Link", () => {
+	test("is offered for failed and paused links, not torrents, videos or running ones", async () => {
+		const { canRefreshLink, looksLikeLink } = await import("./downloads");
+		const d = { status: "failed", torrent: null, video: null } as any;
+		expect(canRefreshLink(d)).toBe(true);
+		expect(canRefreshLink({ ...d, status: "paused" })).toBe(true);
+		expect(canRefreshLink({ ...d, status: "downloading" })).toBe(false);
+		expect(canRefreshLink({ ...d, status: "done" })).toBe(false);
+		expect(canRefreshLink({ ...d, torrent: {} })).toBe(false);
+		expect(canRefreshLink({ ...d, video: {} })).toBe(false);
+		expect(looksLikeLink(" https://store.example/f.rar?t=1 ")).toBe(true);
+		expect(looksLikeLink("two words")).toBe(false);
+		expect(looksLikeLink("ftp://x")).toBe(false);
+	});
+});

@@ -51,7 +51,7 @@ describe("download sheets stay clickable", () => {
 	test("the sheets are part of the island's region and hit box", () => {
 		const app = readFileSync(new URL("./App.tsx", import.meta.url), "utf8");
 		expect(app).toContain('[".dl-sheet", 4]');
-		expect(app).toContain('document.querySelector(".dl-sheet")');
+		expect(app).toMatch(/HIT_SELECTORS = \[[^\]]*"\.dl-sheet"/);
 		expect(app).toMatch(/!startupAnimating &&\s*!sheetModal &&/);
 		expect(app).toContain('invoke("set_island_modal", { on: modalSheet })');
 	});

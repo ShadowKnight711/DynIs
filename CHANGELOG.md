@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.5.7 (2026-12-23)
+- **Refresh Download Link** (like IDM's "Refresh download address"): right-click a failed or paused download in the Downloads page → Refresh Download Link…. Paste a new link (a link on the clipboard fills in by itself), or press Open Page and start the download again in the browser: DynIs catches that download instead of starting a new one. It checks the new link is the same file first (the same size goes on; a different size is refused and says why; an unknown size asks Use Anyway or Cancel), then carries on from where it stopped, keeping every finished part.
+- A download whose link expired or was refused says so and points to Right-click → Refresh Download Link.
+- Downloads from sites whose links only work for a short time (for example links that expire after 60 seconds) no longer fail again and again. Like IDM, a connection now carries straight on into the next part when that part has no connection, so the file finishes without asking the server again. Once a link has expired, DynIs stops opening new connections and lets the open ones finish the file.
+- An expired link now says "The download link expired" and points to Refresh Download Link, instead of showing "Retrying" for ever. Other refusals (403) are retried 3 times, then show the same hint. Busy servers (429, 5xx) and network drops are still retried with no limit.
+- The downloads card (hover the downloads pill) takes clicks: Pause, Resume, Retry, the speed limit and Show All work on the first click. They used to fall through to whatever was behind the island.
+- The downloads card (hover the downloads pill) stays open while the pointer is on it and closes 1 second after the pointer leaves it. The Downloads page stays 3 seconds after the pointer leaves (it was 5).
+- Clicking the island while the downloads pill is showing opens it every time. The island used to slide sideways on hover and move out from under the pointer.
+- Scrolling through the views no longer skips Downloads. A scroll over the Downloads list used to switch straight on to the next view, and a trackpad flick could step past it; now one flick moves one view, the Downloads list scrolls like the other pages, and its toolbar has the ‹ › arrows to move on. The ← / → keys step through the same views in the same order (Home, Calendar, Controls, Downloads) while the island is open, except while you type or use a list.
+- Lighter at rest: Live Glass no longer redraws (and re-blurs) the island when the screen behind it hasn't changed, browser hand-offs to the download engine are picked up the instant they arrive instead of on a 300 ms poll, and the paused media player stops its 4-times-a-second timer.
+
 ## 2.5.5 (2026-12-17)
 - Huge downloads (80 GB and up) no longer freeze DynIs or slow the rest of the PC. The file on disk is now sparse, so Windows no longer writes zeros over the whole file before a connection can write far into it. A download that was stuck this way starts again cleanly.
 - Pausing a big download no longer freezes the app: a slow disk write can't hold up Pause or the progress shown any more.

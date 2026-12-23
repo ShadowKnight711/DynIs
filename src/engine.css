@@ -2207,3 +2207,13 @@ span.dlm-twisty { cursor: default; }
 		transition: none;
 	}
 }
+
+/* ── Refresh Download Link: the same panel as Properties, shorter. ── */
+.dlm-refresh { bottom: auto; gap: 8px; }
+.dlm-refresh-text { margin: 0; font-size: 12px; line-height: 1.35; color: var(--label-2); }
+.dlm-refresh-text strong { color: var(--label); font-weight: 600; word-break: break-all; }
+.dlm-refresh-row { display: flex; align-items: center; gap: 6px; }
+.dlm-refresh-note { font-size: 11px; color: var(--label-2); }
+.dlm-refresh-check { margin: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-radius: 8px; font-size: 12px; line-height: 1.3; }
+.dlm-refresh-check.maybe { background: rgba(255, 159, 10, 0.14); color: var(--signal-timer); }
+.dlm-refresh-check.different { background: rgba(255, 69, 58, 0.14); color: var(--signal-alert); }

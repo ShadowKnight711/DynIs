@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { EMPTY_DOWNLOADS, type DownloadsSnapshot, type UpdateStatus, type VideoGrab } from "./downloads";
+import { EMPTY_DOWNLOADS, type DownloadsSnapshot, type NewLink, type RefreshCheck, type UpdateStatus, type VideoGrab } from "./downloads";
 
 /** The DynIs Downloads list and its actions, kept live in every window. */
 export function useDownloads() {
@@ -38,6 +38,13 @@ export function useDownloads() {
 			resume: (id: string) => call("dl_resume", { id }),
 			remove: (id: string, deleteFile = false) => call("dl_remove", { id, deleteFile }),
 			redownload: (id: string) => call("dl_redownload", { id }),
+			/** Refresh Download Link: wait for a new link (and open the page it came from). */
+			refreshWait: (id: string, openPage: boolean) => call("dl_refresh_wait", { id, openPage }) as Promise<boolean>,
+			refreshCancel: () => call("dl_refresh_cancel"),
+			/** Is the new link the same file? Nothing changes yet. */
+			refreshCheck: (id: string, link: NewLink) => call("dl_refresh_check", { id, link }) as Promise<RefreshCheck>,
+			/** Uses the new link and carries on where it stopped. */
+			refreshApply: (id: string, link: NewLink) => call("dl_refresh_apply", { id, link }),
 			move: (id: string, delta: number) => call("dl_move", { id, delta }),
 			/** Sets this download's cap in KB/s (null turns the limiter off). */
 			setLimit: (id: string, kbps: number | null) => call("dl_set_limit", { id, kbps }),

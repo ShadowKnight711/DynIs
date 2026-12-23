@@ -436,7 +436,8 @@ export function DownloadsPanel({
 	update,
 	onPinChange,
 	showSheet = true,
-	onReview
+	onReview,
+	onCycle
 }: {
 	dl: DownloadsApi;
 	update: UpdateApi;
@@ -446,6 +447,8 @@ export function DownloadsPanel({
 	showSheet?: boolean;
 	/** "Review" on the waiting notice: show the sheet again. */
 	onReview?: () => void;
+	/** Previous / next island view. */
+	onCycle?: (direction: 1 | -1) => void;
 }) {
 	const { snap } = dl;
 	const [adding, setAdding] = useState(false);
@@ -581,6 +584,8 @@ export function DownloadsPanel({
 			addBox={<AddBox dl={dl.actions} onPinChange={onPinChange} onDone={() => setAdding(false)} onMessage={setMessage} />}
 			notices={notices}
 			onError={err}
+			refresh={dl.snap.refresh ?? null}
+			onCycle={onCycle}
 		/>
 	);
 }

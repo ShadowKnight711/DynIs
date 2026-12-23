@@ -162,9 +162,12 @@ export function CompactMediaPlayer({
 			setDisplayPosition(pos);
 		};
 		tick();
+		// Paused, the position only moves when the backend says so (it re-runs
+		// this): one update, no 4 Hz timer.
+		if (!isPlaying) return;
 		const interval = setInterval(tick, 250);
 		return () => clearInterval(interval);
-	}, [isPlaying, durationMs]);
+	}, [isPlaying, durationMs, positionMs, positionUpdatedAt]);
 
 	// Seek handlers
 	const handleSeekStart = useCallback(() => {

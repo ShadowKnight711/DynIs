@@ -11,6 +11,7 @@ use reqwest::header::{
     HeaderMap, HeaderName, HeaderValue, CONTENT_DISPOSITION, CONTENT_RANGE, CONTENT_TYPE, COOKIE,
     RANGE, REFERER, USER_AGENT,
 };
+use std::collections::HashMap;
 use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -290,15 +291,19 @@ async fn connection(
             }
             (s.pos(), s.end)
         };
-        let resp = match first.take() {
-            Some(r) => Ok(r),
-            None => send(&ctx.target, ctx.ranges.then_some((pos, end))).await,
+        let _ = end;
+        // The first response (the probe's) starts at 0. Later ones ask for
+        // everything from the position on, so the connection can carry on
+        // into the next part (see pump).
+        let (resp, from) = match first.take() {
+            Some(r) => (Ok(r), 0),
+            None => (send(&ctx.target, ctx.ranges.then_some((pos, UNKNOWN_END))).await, if ctx.ranges { pos } else { 0 }),
         };
         let result = match resp {
             Ok(r) if ctx.ranges && pos > 0 && r.status().as_u16() != 206 => Err(DlError::Fatal(
                 "The server stopped serving parts of the file".into(),
             )),
-            Ok(r) => pump(&ctx, idx, r).await,
+            Ok(r) => pump(&ctx, idx, r, from).await,
             Err(e) => Err(e),
         };
         match result {
@@ -321,13 +326,21 @@ async fn connection(
 
 /// Copies a response body into the segment. Ok(true) when the segment is
 /// done, Ok(false) when the body ended early after some progress.
-async fn pump(ctx: &Ctx, idx: usize, mut resp: reqwest::Response) -> Result<bool, DlError> {
+///
+/// Like IDM, a connection asks for everything from its position on and,
+/// when its own part is finished, carries straight on into the next part if
+/// no connection has it (one the server refused, or one never started).
+/// So a part never needs a new request while a neighbour is still
+/// streaming: links that only work for a short time (60 s) finish anyway.
+async fn pump(ctx: &Ctx, idx: usize, mut resp: reqwest::Response, from: u64) -> Result<bool, DlError> {
     let job = &ctx.job;
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .open(&ctx.part)
         .map_err(|e| DlError::Fatal(format!("Couldn't open the file: {e}")))?;
     let mut progressed = false;
+    // The file offset of the next byte the server sends.
+    let mut stream = from;
     loop {
         let chunk = match resp.chunk().await {
             Ok(Some(c)) => c,
@@ -359,40 +372,80 @@ async fn pump(ctx: &Ctx, idx: usize, mut resp: reqwest::Response) -> Result<bool
         if job.stop.load(Ordering::Relaxed) {
             return Err(DlError::Stopped);
         }
-        // Where to write, under the lock; the write itself outside it, so a
-        // slow disk never holds up Pause or the progress the window shows.
-        let (pos, n) = {
-            let segs = job.segs.lock().unwrap_or_else(|e| e.into_inner());
-            let s = &segs[idx];
-            (s.pos(), (chunk.len() as u64).min(s.remaining()) as usize)
-        };
-        if n > 0 {
-            file.seek(SeekFrom::Start(pos))
-                .and_then(|_| file.write_all(&chunk[..n]))
-                .map_err(|e| DlError::Fatal(format!("Couldn't write the file: {e}")))?;
-        }
-        let (written, complete) = {
-            let mut segs = job.segs.lock().unwrap_or_else(|e| e.into_inner());
-            let s = &mut segs[idx];
-            // Another connection may have taken over this segment's tail
-            // meanwhile: the bytes written there are the same either way.
-            let n = (n as u64).min(s.remaining());
-            s.done += n;
-            (n, s.is_complete())
-        };
-        if written > 0 {
-            progressed = true;
-            job.received.fetch_add(written, Ordering::Relaxed);
-            let wait = global_limiter()
-                .take(written)
-                .max(job.limiter.take(written));
-            if !wait.is_zero() {
-                tokio::time::sleep(wait).await;
+        let mut off = 0usize;
+        while off < chunk.len() {
+            // Where to write, under the lock; the write itself outside it, so
+            // a slow disk never holds up Pause or the progress shown.
+            let step = {
+                let mut segs = job.segs.lock().unwrap_or_else(|e| e.into_inner());
+                if segs[idx].is_complete() {
+                    let busy = job.busy.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                    if !segments::adopt_next(&mut segs, idx, &busy) {
+                        return Ok(true);
+                    }
+                }
+                let s = &segs[idx];
+                plan_write(stream, s.pos(), s.remaining(), chunk.len() - off)
+            };
+            match step {
+                Step::Skip(n) => {
+                    stream += n;
+                    off += n as usize;
+                }
+                Step::Behind => {
+                    // The part moved back under us: ask again from its position.
+                    return if progressed { Ok(false) } else { Err(DlError::Transient("The connection closed early".into())) };
+                }
+                Step::Write(n) => {
+                    file.seek(SeekFrom::Start(stream))
+                        .and_then(|_| file.write_all(&chunk[off..off + n as usize]))
+                        .map_err(|e| DlError::Fatal(format!("Couldn't write the file: {e}")))?;
+                    let written = {
+                        let mut segs = job.segs.lock().unwrap_or_else(|e| e.into_inner());
+                        let s = &mut segs[idx];
+                        // Another connection may have taken over this part's
+                        // tail meanwhile: the bytes are the same either way.
+                        let w = if s.pos() == stream { n.min(s.remaining()) } else { 0 };
+                        s.done += w;
+                        w
+                    };
+                    stream += n;
+                    off += n as usize;
+                    if written > 0 {
+                        progressed = true;
+                        job.received.fetch_add(written, Ordering::Relaxed);
+                        let wait = global_limiter()
+                            .take(written)
+                            .max(job.limiter.take(written));
+                        if !wait.is_zero() {
+                            tokio::time::sleep(wait).await;
+                        }
+                    }
+                }
             }
         }
-        if complete {
-            return Ok(true);
-        }
+    }
+}
+
+/// What to do with the next bytes of a response.
+#[derive(Debug, PartialEq)]
+enum Step {
+    /// Already written (by this part's earlier connection): skip them.
+    Skip(u64),
+    /// Write this many at the stream's position.
+    Write(u64),
+    /// The stream is past the part's position: it can't fill the gap.
+    Behind,
+}
+
+fn plan_write(stream: u64, pos: u64, remaining: u64, available: usize) -> Step {
+    let available = available as u64;
+    if stream < pos {
+        Step::Skip((pos - stream).min(available))
+    } else if stream > pos {
+        Step::Behind
+    } else {
+        Step::Write(remaining.min(available))
     }
 }
 
@@ -477,7 +530,7 @@ pub async fn run(
     connections: usize,
     prepare: impl FnOnce(&Probe) -> Result<(PathBuf, String, Option<Vec<Segment>>), String>,
 ) -> Result<(Outcome, PathBuf), DlError> {
-    let probe = probe(&target, &job).await?;
+    let probe = probe(&target, &job).await.map_err(|e| explain_expired(e, &[&target.url], now_secs()))?;
     // 0 = Auto: the file's size decides (more connections for bigger files).
     let connections = if connections == 0 { segments::auto_connections(probe.size) } else { connections };
     let (dir, name, kept) = prepare(&probe).map_err(DlError::Fatal)?;
@@ -581,11 +634,20 @@ pub async fn run(
                 if active >= max {
                     break;
                 }
+                // A link that has run out refuses every new request: while
+                // connections still stream, they carry on into the parts
+                // nobody has (see pump) instead.
+                let expired = link_expired(&ctx.target.url, now_secs());
+                if expired && active > 0 {
+                    break;
+                }
                 let next = {
                     let mut segs = job.segs.lock().unwrap_or_else(|e| e.into_inner());
                     busy.resize(segs.len(), false);
                     match segments::next_idle(&segs, &busy) {
                         Some(i) => Some(i),
+                        // A link that has run out refuses new connections:
+                        // the open ones finish the file instead.
                         None if probe.ranges && active > 0 => {
                             segments::split_largest(&mut segs, &busy, MIN_SEGMENT)
                         }
@@ -648,7 +710,7 @@ pub async fn run(
         failure = Some(DlError::Stopped);
     }
     if let Some(e) = failure {
-        return Err(e);
+        return Err(explain_expired(e, &[&ctx.target.url], now_secs()));
     }
     let segs = job.segs.lock().unwrap_or_else(|e| e.into_inner()).clone();
     if !segments::all_complete(&segs) {
@@ -672,6 +734,99 @@ pub async fn run(
     ))
 }
 
+// ── Short-lived links ──
+
+/// Days since 1970-01-01 for a calendar date (proleptic Gregorian).
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// "20261220T085304Z" or "2026-12-20T08:53:04Z" → Unix seconds.
+fn parse_stamp(v: &str) -> Option<i64> {
+    let digits: String = v.chars().filter(|c| c.is_ascii_digit()).collect();
+    if digits.len() < 14 {
+        return None;
+    }
+    let n = |a: usize, b: usize| digits[a..b].parse::<i64>().ok();
+    let (y, mo, d, h, mi, se) = (n(0, 4)?, n(4, 6)?, n(6, 8)?, n(8, 10)?, n(10, 12)?, n(12, 14)?);
+    if !(1..=12).contains(&mo) || !(1..=31).contains(&d) || h > 23 || mi > 59 || se > 60 {
+        return None;
+    }
+    Some(days_from_civil(y, mo, d) * 86_400 + h * 3_600 + mi * 60 + se)
+}
+
+/// When a signed link stops working (Unix seconds), if it says: S3 and R2
+/// (X-Amz-Date + X-Amz-Expires), Google Cloud (X-Goog-…), Azure (se=) and
+/// CDNs that put a Unix time in Expires / expires / exp.
+pub fn link_expires_at(url: &str) -> Option<i64> {
+    let query = url.split_once('?')?.1.split('#').next().unwrap_or("");
+    let mut map: HashMap<String, String> = HashMap::new();
+    for pair in query.split('&') {
+        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+        let v = v.replace("%3A", ":").replace("%3a", ":");
+        map.insert(k.to_ascii_lowercase(), v);
+    }
+    let get = |k: &str| map.get(k).map(String::as_str);
+    for (date, expires) in [("x-amz-date", "x-amz-expires"), ("x-goog-date", "x-goog-expires")] {
+        if let (Some(d), Some(e)) = (get(date), get(expires)) {
+            if let (Some(t), Ok(secs)) = (parse_stamp(d), e.parse::<i64>()) {
+                return Some(t + secs);
+            }
+        }
+    }
+    if let Some(se) = get("se") {
+        if let Some(t) = parse_stamp(se) {
+            return Some(t);
+        }
+    }
+    for k in ["expires", "exp", "e"] {
+        if let Some(v) = get(k) {
+            if let Ok(t) = v.parse::<i64>() {
+                // A plausible Unix time (2001…2286), not a duration.
+                if (1_000_000_000..10_000_000_000).contains(&t) {
+                    return Some(t);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Whether a link has stopped working by its own clock (a little early, so
+/// a request doesn't race the deadline).
+pub fn link_expired(url: &str, now_secs: i64) -> bool {
+    link_expires_at(url).is_some_and(|t| now_secs + 5 >= t)
+}
+
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// A refusal from a link that has run out says so (and that retrying
+/// can't help) instead of looking like a busy server.
+pub fn explain_expired(err: DlError, urls: &[&str], now: i64) -> DlError {
+    match &err {
+        DlError::Fatal(m) | DlError::Transient(m) if m.starts_with("The server refused") => {
+            let expired = urls.iter().filter_map(|u| link_expires_at(u)).min();
+            match expired {
+                Some(t) if now + 5 >= t => DlError::Fatal(EXPIRED.into()),
+                _ => err,
+            }
+        }
+        _ => err,
+    }
+}
+
+pub const EXPIRED: &str = "The download link expired (the site only lets it work for a short time)";
+
 /// The status a stopped job ends in is set by whoever stopped it.
 pub fn status_after(stopped_as: Option<Status>, err: &DlError) -> Status {
     match err {
@@ -683,6 +838,38 @@ pub fn status_after(stopped_as: Option<Status>, err: &DlError) -> Status {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_carried_on_stream_skips_bytes_already_written() {
+        // At the part's position: write what's there.
+        assert_eq!(plan_write(100, 100, 50, 80), Step::Write(50));
+        // The taken-over part already had 30 bytes: skip them first.
+        assert_eq!(plan_write(100, 130, 70, 80), Step::Skip(30));
+        assert_eq!(plan_write(100, 300, 70, 80), Step::Skip(80));
+        assert_eq!(plan_write(200, 130, 70, 80), Step::Behind);
+    }
+
+    #[test]
+    fn short_lived_links_are_recognised_and_not_retried_for_ever() {
+        // The R2 links from Kevin's failed downloads: valid for 60 s.
+        let r2 = "https://abc.r2.cloudflarestorage.com/b/f.zip?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Date=20261220T085304Z&X-Amz-Expires=60&X-Amz-Signature=x";
+        let signed = parse_stamp("20261220T085304Z").unwrap();
+        assert_eq!(link_expires_at(r2), Some(signed + 60));
+        assert_eq!(parse_stamp("1970-01-02T00:00:00Z"), Some(86_400));
+        assert!(!link_expired(r2, signed + 10));
+        assert!(link_expired(r2, signed + 120));
+        assert_eq!(link_expires_at("https://cdn.x/f?Expires=1797700000&Signature=s"), Some(1_797_700_000));
+        assert_eq!(link_expires_at("https://a.blob.core.windows.net/c/f?se=2026-12-20T08%3A54%3A04Z&sig=s"), Some(signed + 60));
+        assert_eq!(link_expires_at("https://example.com/file.zip"), None);
+        // "expires=3600" is a duration, not a time: no guess.
+        assert_eq!(link_expires_at("https://x/f?expires=3600"), None);
+
+        // A 403 from a run-out link says so; one from a live link doesn't.
+        let refused = || DlError::Fatal("The server refused (the link may have expired or needs a sign-in)".into());
+        assert_eq!(explain_expired(refused(), &[r2], signed + 120).message(), EXPIRED);
+        assert!(explain_expired(refused(), &[r2], signed + 10).message().starts_with("The server refused"));
+        assert!(explain_expired(refused(), &["https://example.com/f"], signed).message().starts_with("The server refused"));
+    }
 
     #[test]
     #[cfg(windows)]

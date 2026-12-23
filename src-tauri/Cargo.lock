@@ -624,7 +624,7 @@ dependencies = [
 
 [[package]]
 name = "bloom"
-version = "2.5.5"
+version = "2.5.7"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

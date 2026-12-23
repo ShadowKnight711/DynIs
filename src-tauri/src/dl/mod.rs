@@ -316,6 +316,115 @@ pub struct Snapshot {
     /// Seconds left before sleep/shut down, while counting down.
     pub countdown: Option<i64>,
     pub default_folder: String,
+    /// Refresh Download Link, while its sheet waits for a new link.
+    pub refresh: Option<RefreshWait>,
+}
+
+/// Refresh Download Link (IDM's "Refresh download address"): a failed
+/// download waiting for a new link to the same file. While it waits, the
+/// next download the browser hands over (or link copied) for that file is
+/// caught here instead of starting a new download.
+#[derive(Serialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RefreshWait {
+    pub id: String,
+    pub since: i64,
+    /// What was caught: the new link and the browser's details for it.
+    pub caught: Option<NewLink>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct NewLink {
+    pub url: String,
+    #[serde(default)]
+    pub referrer: Option<String>,
+    #[serde(default)]
+    pub cookies: Option<String>,
+    #[serde(default)]
+    pub user_agent: Option<String>,
+}
+
+/// How long the sheet waits for the browser (then the catch stops).
+const REFRESH_WAIT_MS: i64 = 10 * 60_000;
+
+/// Whether a capture is the file a waiting refresh wants: the same name
+/// (ignoring case and the browser's " (1)" copies) or the same size.
+pub fn refresh_matches(d: &Download, name: Option<&str>, size: Option<u64>, url: &str) -> bool {
+    let base = |n: &str| {
+        let n = n.trim().to_lowercase();
+        match (n.rfind(" ("), n.rfind(')'), n.rfind('.')) {
+            (Some(a), Some(b), Some(dot)) if a < b && b + 1 == dot && n[a + 2..b].chars().all(|c| c.is_ascii_digit()) => {
+                format!("{}{}", &n[..a], &n[dot..])
+            }
+            _ => n,
+        }
+    };
+    let same_size = matches!((d.size, size), (Some(a), Some(b)) if a == b && a > 0);
+    let name = name
+        .map(str::to_string)
+        .unwrap_or_else(|| names::choose_name(None, None, url, None));
+    same_size || base(&name) == base(&d.file_name)
+}
+
+/// The answer to "is this new link the same file?".
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RefreshCheck {
+    /// "same", "maybe" (use anyway?) or "different" (refused).
+    pub verdict: String,
+    pub reason: Option<String>,
+    pub size: Option<u64>,
+}
+
+fn gb_or_mb(n: u64) -> String {
+    crate::activities::downloads::format_bytes(n)
+}
+
+/// Same file: the sizes match. A different size is a different file; a
+/// size either side doesn't know, or a link that can't resume part way,
+/// is the user's call.
+pub fn refresh_verdict(old_size: Option<u64>, received: u64, new_size: Option<u64>, ranges: bool) -> RefreshCheck {
+    let check = |verdict: &str, reason: Option<String>| RefreshCheck { verdict: verdict.into(), reason, size: new_size };
+    match (old_size, new_size) {
+        (Some(a), Some(b)) if a != b => check(
+            "different",
+            Some(format!("This link is a different file: {} instead of {}", gb_or_mb(b), gb_or_mb(a))),
+        ),
+        (Some(_), Some(_)) if !ranges && received > 0 => check(
+            "maybe",
+            Some("This link can't continue part way, so the download would start over".into()),
+        ),
+        (Some(_), Some(_)) => check("same", None),
+        _ => check("maybe", Some("This might be a different file: the server doesn't say its size".into())),
+    }
+}
+
+/// A failure a new link would fix (expired, refused, gone) says how.
+pub fn with_refresh_hint(msg: &str) -> String {
+    if msg.starts_with("The server refused") || msg.starts_with("The file isn't on the server") || msg.starts_with(worker::EXPIRED) {
+        format!("{msg}. Right-click → Refresh Download Link")
+    } else {
+        msg.to_string()
+    }
+}
+
+/// Puts a new link on a download, keeping everything already downloaded,
+/// and queues it to carry on.
+fn apply_new_link(d: &mut Download, link: &NewLink) {
+    d.url = link.url.clone();
+    d.final_url = None;
+    if link.referrer.is_some() {
+        d.referrer = link.referrer.clone();
+    }
+    if link.cookies.is_some() {
+        d.cookies = link.cookies.clone();
+    }
+    if link.user_agent.is_some() {
+        d.user_agent = link.user_agent.clone();
+    }
+    d.error = None;
+    d.status = Status::Queued;
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -415,6 +524,7 @@ pub(crate) struct Engine {
     /// Downloads that failed for a reason that passes (the server busy, the
     /// network gone): when each tries again on its own.
     retries: HashMap<String, Retry>,
+    refresh: Option<RefreshWait>,
 }
 
 /// An automatic retry: how many in a row without progress, when the next
@@ -450,6 +560,16 @@ fn retries_on_its_own(err: &worker::DlError, had_data: bool) -> bool {
         }
         worker::DlError::Stopped => false,
     }
+}
+
+/// A refusal (403) can be a busy server's rate limit, so it is retried, but
+/// only a few times in a row without new data: after that it is an expired
+/// link, and Refresh Download Link is the fix. Busy servers (429, 5xx) and
+/// network trouble are retried for ever.
+const REFUSED_RETRIES: u32 = 3;
+
+fn gives_up_retrying(msg: &str, attempt: u32) -> bool {
+    msg.starts_with("The server refused") && attempt > REFUSED_RETRIES
 }
 
 /// Next state of a download's automatic retry after a failure. Each chunk
@@ -636,6 +756,7 @@ fn snapshot_of(e: &Engine) -> Snapshot {
         },
         countdown: e.countdown_until.map(|u| ((u - now_ms()) / 1000).max(0)),
         default_folder: default_folder().to_string_lossy().into_owned(),
+        refresh: e.refresh.clone().filter(|r| now_ms() - r.since < REFRESH_WAIT_MS),
     }
 }
 
@@ -1064,7 +1185,7 @@ async fn run_job(app: AppHandle, id: String, job: Arc<Job>) {
                     d.segments = segs;
                 }
                 if d.status == Status::Failed {
-                    d.error = Some(err.message());
+                    d.error = Some(with_refresh_hint(&err.message()));
                     finished = Some((d.id.clone(), false, d.file_name.clone()));
                     if d.torrent.is_none() && d.video.is_none() && retries_on_its_own(&err, d.received > 0) {
                         auto_retry = Some((d.id.clone(), d.received, err.message()));
@@ -1078,12 +1199,21 @@ async fn run_job(app: AppHandle, id: String, job: Arc<Job>) {
     if let Some((rid, received, msg)) = auto_retry {
         let e = &mut *e;
         let r = next_retry(e.retries.get(&rid).copied(), received, now_ms());
-        e.retries.insert(rid.clone(), r);
-        if let Some(d) = e.items.iter_mut().find(|d| d.id == rid) {
-            d.error = Some(format!("{msg}. Retrying in {} s", retry_delay_ms(r.attempt) / 1000));
+        if gives_up_retrying(&msg, r.attempt) {
+            // Refused again and again with nothing new: the link most likely
+            // expired. Say how to fix it instead of retrying forever.
+            e.retries.remove(&rid);
+            if let Some(d) = e.items.iter_mut().find(|d| d.id == rid) {
+                d.error = Some(with_refresh_hint(&msg));
+            }
+        } else {
+            e.retries.insert(rid.clone(), r);
+            if let Some(d) = e.items.iter_mut().find(|d| d.id == rid) {
+                d.error = Some(format!("{msg}. Retrying in {} s", retry_delay_ms(r.attempt) / 1000));
+            }
+            // Not a failure to announce: it carries on by itself.
+            finished = None;
         }
-        // Not a failure to announce: it carries on by itself.
-        finished = None;
     }
     if let Some((_, true, _)) = &finished {
         e.finished_since_idle = true;
@@ -1890,6 +2020,9 @@ pub fn setup(app: AppHandle) {
         .name("dynis-dl-inbox".into())
         .spawn(move || {
             let mut beat = 0;
+            // Woken by new files in the inbox (no 300 ms polling); at least
+            // once a second for the heartbeat and old-file sweep.
+            let mut watch = inbox::InboxWatch::new();
             loop {
                 let now = now_ms();
                 if now - beat >= 2_000 {
@@ -1917,7 +2050,7 @@ pub fn setup(app: AppHandle) {
                         crate::diagnostics::record("takeover", &format!("{what} late ms={took}: left to the browser"));
                     }
                 }
-                std::thread::sleep(std::time::Duration::from_millis(300));
+                watch.wait(1_000);
             }
         })
         .ok();
@@ -1980,6 +2113,28 @@ fn accept_request(req: inbox::Request) -> inbox::Ack {
             Err(err) => inbox::Ack { ok: false, id: None, error: Some(err) },
         };
     }
+    // Refresh Download Link is waiting for this file: the new link goes to
+    // it (the browser lets go of its copy), not to a new download.
+    {
+        let mut e = engine();
+        let now = now_ms();
+        let waiting = e.refresh.as_ref().filter(|r| r.caught.is_none() && now - r.since < REFRESH_WAIT_MS).map(|r| r.id.clone());
+        let hit = waiting.filter(|id| {
+            e.items.iter().any(|d| &d.id == id && refresh_matches(d, req.filename.as_deref(), req.size, &req.url))
+        });
+        if let Some(id) = hit {
+            if let Some(r) = e.refresh.as_mut() {
+                r.caught = Some(NewLink {
+                    url: req.url.clone(),
+                    referrer: req.referrer.clone(),
+                    cookies: req.cookies.clone(),
+                    user_agent: req.user_agent.clone(),
+                });
+            }
+            emit(&mut e);
+            return inbox::Ack { ok: true, id: Some(id), error: None };
+        }
+    }
     match add(AddOptions {
         url: req.url,
         filename: req.filename,
@@ -2016,10 +2171,23 @@ pub fn clipboard_offer(text: &str) -> bool {
     if !setting_bool(KEY_CLIPBOARD, true) || text.len() > 20_000 {
         return false;
     }
+    let mut e = engine();
+    let now = now_ms();
+    // Refresh Download Link is waiting: a copied link goes to its sheet.
+    if e.refresh.as_ref().is_some_and(|r| r.caught.is_none() && now - r.since < REFRESH_WAIT_MS) {
+        let t = text.trim();
+        if !t.contains(char::is_whitespace) && (t.starts_with("http://") || t.starts_with("https://")) {
+            if let Some(r) = e.refresh.as_mut() {
+                r.caught = Some(NewLink { url: t.to_string(), ..Default::default() });
+            }
+            emit(&mut e);
+            return true;
+        }
+    }
+    drop(e);
     let Some((kind, mut links)) = offer_links(text, &file_types()) else { return false };
     let Some(app) = APP.get() else { return false };
     let mut e = engine();
-    let now = now_ms();
     // Links already in the list (e.g. just taken over from the browser).
     links.retain(|l| {
         !e.items
@@ -2489,6 +2657,84 @@ pub fn dl_redownload(id: String) -> Result<(), String> {
     })
 }
 
+/// Refresh Download Link: starts waiting for a new link to this download's
+/// file and, with `open_page`, opens the page it came from in the browser.
+/// True when there was a page to open.
+#[tauri::command]
+pub fn dl_refresh_wait(id: String, open_page: bool) -> Result<bool, String> {
+    let page = with_item(&id, |e, i| {
+        let d = &e.items[i];
+        if d.torrent.is_some() || d.video.is_some() {
+            return Err("Torrents and videos don't have a link to refresh.".to_string());
+        }
+        let page = d.referrer.clone().filter(|r| r.starts_with("http")).unwrap_or_else(|| d.url.clone());
+        e.refresh = Some(RefreshWait { id: id.clone(), since: now_ms(), caught: None });
+        Ok(page)
+    })??;
+    if open_page {
+        tauri_plugin_opener::open_url(&page, None::<&str>).map_err(|e| e.to_string())?;
+    }
+    Ok(open_page)
+}
+
+/// Stops waiting (the sheet closed).
+#[tauri::command]
+pub fn dl_refresh_cancel() {
+    let mut e = engine();
+    if e.refresh.take().is_some() {
+        emit(&mut e);
+    }
+}
+
+/// Asks the new link's server about the file and compares it with the
+/// download's. Nothing changes yet.
+#[tauri::command]
+pub async fn dl_refresh_check(id: String, link: NewLink) -> Result<RefreshCheck, String> {
+    let url = link.url.trim().to_string();
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return Err("Paste a link that starts with http:// or https://".into());
+    }
+    let (old_size, received, target) = {
+        let e = engine();
+        let d = e.items.iter().find(|d| d.id == id).ok_or("Not in the list.")?;
+        (
+            d.size,
+            d.received,
+            worker::Target {
+                url: url.clone(),
+                referrer: link.referrer.clone().or_else(|| d.referrer.clone()),
+                cookies: link.cookies.clone().or_else(|| d.cookies.clone()),
+                user_agent: link.user_agent.clone().or_else(|| d.user_agent.clone()),
+                headers: d.headers.clone(),
+            },
+        )
+    };
+    let job = Job::new();
+    let probe = tokio::time::timeout(std::time::Duration::from_secs(20), worker::probe(&target, &job))
+        .await
+        .map_err(|_| "The new link didn't answer in time.".to_string())?
+        .map_err(|e| format!("The new link doesn't work: {}", e.message()))?;
+    let (size, ranges) = (probe.size.filter(|s| *s > 0), probe.ranges);
+    drop(probe.response);
+    Ok(refresh_verdict(old_size, received, size, ranges))
+}
+
+/// Puts the new link on the download and carries on where it stopped.
+#[tauri::command]
+pub fn dl_refresh_apply(id: String, link: NewLink) -> Result<(), String> {
+    let mut link = link;
+    link.url = link.url.trim().to_string();
+    with_item(&id, |e, i| {
+        if e.jobs.contains_key(&e.items[i].id) {
+            return Err("Pause the download first.".to_string());
+        }
+        apply_new_link(&mut e.items[i], &link);
+        e.retries.remove(&id);
+        e.refresh = None;
+        Ok(())
+    })?
+}
+
 /// Moves a download up (-1) or down (+1) in the queue.
 #[tauri::command]
 pub fn dl_move(id: String, delta: i32) -> Result<(), String> {
@@ -2694,6 +2940,51 @@ mod tests {
         assert_eq!(format_eta(30), "<1 min");
         assert_eq!(format_eta(12 * 60), "12 min");
         assert_eq!(format_eta(26 * 3_600 + 60), "1d 2h");
+    }
+
+    #[test]
+    fn refresh_download_link_keeps_progress_and_checks_the_file() {
+        let gb = 1_000_000_000u64;
+        // Same size: accepted. A different size: refused, with the reason.
+        assert_eq!(refresh_verdict(Some(80 * gb), 12 * gb, Some(80 * gb), true).verdict, "same");
+        let r = refresh_verdict(Some(80 * gb), 12 * gb, Some(79 * gb), true);
+        assert_eq!(r.verdict, "different");
+        assert!(r.reason.unwrap().starts_with("This link is a different file"));
+        // Unknown size, or a link that can't continue part way: the user decides.
+        assert_eq!(refresh_verdict(Some(80 * gb), 12 * gb, None, true).verdict, "maybe");
+        assert_eq!(refresh_verdict(Some(80 * gb), 12 * gb, Some(80 * gb), false).verdict, "maybe");
+
+        // The new link replaces the old; every finished part stays.
+        let mut d: Download = serde_json::from_value(serde_json::json!({
+            "id": "a", "url": "https://old.example/f.rar", "fileName": "Game.rar", "dir": "C:/d",
+            "size": 80 * gb, "received": 12 * gb, "status": "failed",
+            "error": "The server refused. Right-click → Refresh Download Link",
+            "resumable": true, "source": "browser", "addedMs": 1, "order": 1,
+            "segments": [{"start": 0, "end": 40 * gb, "done": 6 * gb}, {"start": 40 * gb, "end": 80 * gb, "done": 6 * gb}]
+        }))
+        .unwrap();
+        let segs = d.segments.clone();
+        apply_new_link(&mut d, &NewLink { url: "https://new.example/f.rar?t=2".into(), cookies: Some("s=1".into()), ..Default::default() });
+        assert_eq!(d.url, "https://new.example/f.rar?t=2");
+        assert_eq!((d.status, d.received, d.error.clone()), (Status::Queued, 12 * gb, None));
+        assert_eq!(d.segments, segs);
+        assert_eq!(d.cookies.as_deref(), Some("s=1"));
+
+        // The browser's copy of the same file is caught: by name (also a
+        // "(1)" copy) or by size; another file isn't.
+        assert!(refresh_matches(&d, Some("game (1).rar"), None, "https://x/y"));
+        assert!(refresh_matches(&d, Some("other.bin"), Some(80 * gb), "https://x/y"));
+        assert!(!refresh_matches(&d, Some("other.bin"), Some(5), "https://x/y"));
+
+        // A 403 is retried a few times, then it says how to fix it.
+        assert!(!gives_up_retrying("The server refused (the link may have expired or needs a sign-in)", 3));
+        assert!(gives_up_retrying("The server refused (the link may have expired or needs a sign-in)", 4));
+        assert!(!gives_up_retrying("The server answered HTTP 429", 100));
+        assert!(!retries_on_its_own(&worker::DlError::Fatal(worker::EXPIRED.into()), true));
+        assert!(with_refresh_hint(worker::EXPIRED).ends_with("Refresh Download Link"));
+        // Link failures say how to fix them; others don't.
+        assert!(with_refresh_hint("The file isn't on the server any more").ends_with("Refresh Download Link"));
+        assert_eq!(with_refresh_hint("Couldn't write the file"), "Couldn't write the file");
     }
 
     #[test]

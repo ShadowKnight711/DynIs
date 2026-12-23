@@ -88,6 +88,31 @@ pub fn split_largest(segments: &mut Vec<Segment>, busy: &[bool], min: u64) -> Op
     Some(segments.len() - 1)
 }
 
+/// When part `idx` is finished, its connection carries on into the part
+/// that starts where it ended, if no connection has that part: the two
+/// become one (the next one keeps what it already has, emptied in place so
+/// no index moves). True when it took one.
+pub fn adopt_next(segments: &mut [Segment], idx: usize, busy: &[bool]) -> bool {
+    let end = segments[idx].end;
+    if end == UNKNOWN_END || !segments[idx].is_complete() {
+        return false;
+    }
+    let Some(j) = segments
+        .iter()
+        .enumerate()
+        .position(|(j, s)| j != idx && s.start == end && !s.is_complete() && !busy.get(j).copied().unwrap_or(false))
+    else {
+        return false;
+    };
+    let next = segments[j];
+    let me = &mut segments[idx];
+    me.done = (me.end - me.start) + next.done;
+    me.end = next.end;
+    segments[j].end = segments[j].start;
+    segments[j].done = 0;
+    true
+}
+
 /// The next segment with bytes left and no connection on it.
 pub fn next_idle(segments: &[Segment], busy: &[bool]) -> Option<usize> {
     segments
@@ -329,4 +354,25 @@ mod tests {
         assert_eq!(eta_secs(50, None, 10), None);
         assert_eq!(eta_secs(50, Some(150), 0), None);
     }
+
+    #[test]
+    fn a_finished_connection_carries_on_into_the_part_nobody_has() {
+        let seg = |start, end, done| Segment { start, end, done };
+        // Part 1 was refused (no connection); part 0 finished its own bytes.
+        let mut segs = vec![seg(0, 100, 100), seg(100, 200, 0), seg(200, 300, 50)];
+        assert!(adopt_next(&mut segs, 0, &[true, false, true]));
+        assert_eq!(segs[0], seg(0, 200, 100));
+        assert!(segs[1].is_complete());
+        // Part 2 has a connection: not taken.
+        segs[0].done = 200;
+        assert!(!adopt_next(&mut segs, 0, &[true, false, true]));
+        // Without one, it's taken and keeps the 50 bytes it already had.
+        assert!(adopt_next(&mut segs, 0, &[true, false, false]));
+        assert_eq!(segs[0], seg(0, 300, 250));
+        assert_eq!(segs[0].pos(), 250);
+        // An unfinished part never takes another.
+        let mut segs = vec![seg(0, 100, 10), seg(100, 200, 0)];
+        assert!(!adopt_next(&mut segs, 0, &[true, false]));
+    }
+
 }

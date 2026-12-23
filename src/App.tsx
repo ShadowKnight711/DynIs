@@ -45,7 +45,7 @@ import {
 import { ShelfTypeIcon } from "./components/ShelfTypeIcon";
 import { WifiPanel } from "./components/WifiPanel";
 import { GoalPeek, GoalsPanel, overlapText } from "./components/GoalsPanel";
-import { createHoverIntent, createLinger, DOWNLOADS_LINGER_MS, hoverOpens } from "./hoverIntent";
+import { createHoverIntent, createLinger, DOWNLOADS_CARD_CLOSE_MS, hoverOpens } from "./hoverIntent";
 import { useGoals } from "./useGoals";
 import { DownloadsPanel, DownloadsPeek } from "./components/DownloadsPanel";
 import { DL_PILL_WIDTH, isProtectedPage, pillMode, sheetIsModal, type PillMode } from "./downloads";
@@ -174,7 +174,10 @@ import {
 type NotchPanel = "home" | "calendar" | "command-center" | "downloads";
 // Wheel, swipe and the arrow keys move through these in order. Downloads is
 // the DynIs download manager (DownloadsPanel).
-const NOTCH_PANELS: readonly NotchPanel[] = ["home", "calendar", "command-center", "downloads"];
+/** After the wheel switches views, further wheel events wait this long. */
+export const WHEEL_SETTLE_MS = 450;
+/** The views the arrows (and the wheel) step through, in this order. */
+export const NOTCH_PANELS: readonly NotchPanel[] = ["home", "calendar", "command-center", "downloads"];
 const asNotchPanel = (value: unknown): NotchPanel | null =>
 	NOTCH_PANELS.includes(value as NotchPanel) ? (value as NotchPanel) : null;
 
@@ -680,6 +683,22 @@ const TitleMarquee = ({ title }: { title: string }) => {
 	);
 };
 
+/** Parts drawn outside the pill that must take clicks (the backend makes
+ *  the window click-through outside their combined box). */
+export const HIT_SELECTORS = [".dl-sheet", ".goal-card", ".status-tooltip"];
+/** Whether ← / → may switch views: not while typing, or in a list (the
+ *  Downloads grid uses only ↑ / ↓, so it lets them through),
+ *  slider or menu that uses them. */
+export function arrowKeysSwitchViews(target: EventTarget | null): boolean {
+	const el = target as HTMLElement | null;
+	if (!el || typeof el.closest !== "function") return true;
+	return !el.closest('input, textarea, select, [contenteditable="true"], [role="slider"], [role="menu"], [role="tree"], [role="listbox"], [role="dialog"]');
+}
+
+function hitElements(): Element[] {
+	return HIT_SELECTORS.flatMap((s) => [...document.querySelectorAll(s)]);
+}
+
 function App() {
 	useEffect(() => {
 		return initTheme();
@@ -1072,7 +1091,9 @@ function App() {
 					: bloomRef.current.getBoundingClientRect();
 				const rects = [
 					pillBox,
-					...[musicBubbleRef.current, shelfBubbleRef.current, bubbleRowRef.current, document.querySelector(".dl-sheet")]
+					// The hover cards (goal, downloads) too: outside this box the
+					// window is click-through, so their buttons got no clicks.
+					...[...hitElements(), musicBubbleRef.current, shelfBubbleRef.current, bubbleRowRef.current]
 						.filter((el): el is NonNullable<typeof el> => el !== null)
 						.map((el) => el.getBoundingClientRect())
 				];
@@ -1818,9 +1839,8 @@ function App() {
 		setIsNotchHovered(false);
 		// The goal card closes too (this also runs when the backend reports the
 		// pointer left the now click-through window, where no mouseleave arrives).
-		// The downloads card stays its 5 s; the goal card closes at once.
-		if (peekKindRef.current === "downloads" && goalCardIntent.isOpen()) goalCardIntent.leave(DOWNLOADS_LINGER_MS);
-		else goalCardIntent.closeNow();
+		// Both close at once.
+		goalCardIntent.closeNow();
 		if (isOpenRef.current) {
 			const panel = asNotchPanel(bloomModeRef.current);
 			if (panel && rememberPanelEnabledRef.current) rememberPanelRef.current(panel);
@@ -2097,7 +2117,11 @@ function App() {
 			// switches views. Switching is for the pill, the header and tabs.
 			target.closest(".home-content") ||
 			target.closest(".command-center-content-minimal") ||
-			target.closest(".cmd-search")
+			target.closest(".cmd-search") ||
+			// The Downloads page has no clock header: its list is content too,
+			// so a scroll there no longer flips straight past it. Its toolbar
+			// (with the ‹ › arrows) still switches.
+			(target.closest(".downloads-view") && !target.closest(".dlm-toolbar"))
 		) {
 			return;
 		}
@@ -2115,7 +2139,9 @@ function App() {
 		}
 
 		const now = Date.now();
-		if (now - lastScrollTime.current < 250) return;
+		// One flick moves one view: a trackpad keeps sending wheel events for
+		// a while, which used to step on past the view just reached.
+		if (now - lastScrollTime.current < WHEEL_SETTLE_MS) return;
 
 		// Use absolute values to detect horizontal swipe gestures on trackpad
 		const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
@@ -3618,7 +3644,7 @@ function App() {
 					setPeekKind("goal");
 					goalCardIntent.enter();
 				},
-				onLeave: () => goalCardIntent.leave(cardCloseMs())
+				onLeave: () => goalCardIntent.leave()
 			});
 			continue;
 		}
@@ -3637,7 +3663,8 @@ function App() {
 					setPeekKind("downloads");
 					goalCardIntent.enter();
 				},
-				onLeave: () => goalCardIntent.leave(DOWNLOADS_LINGER_MS),
+				// The card closes 1 s after the pointer leaves the pill (or the card).
+				onLeave: () => goalCardIntent.leave(DOWNLOADS_CARD_CLOSE_MS),
 				content: (
 					<span className="dl-pill">
 						<span className="dl-pill-ring">
@@ -3682,7 +3709,8 @@ function App() {
 					setPeekKind("downloads");
 					goalCardIntent.enter();
 				},
-				onLeave: () => goalCardIntent.leave(DOWNLOADS_LINGER_MS),
+				// The card closes 1 s after the pointer leaves the pill (or the card).
+				onLeave: () => goalCardIntent.leave(DOWNLOADS_CARD_CLOSE_MS),
 				content: (
 					<>
 						{a.progress != null ? (
@@ -3728,8 +3756,15 @@ function App() {
 	}
 	// Bubbles are circles as tall as the collapsed pill, 8px apart.
 	const bubbleSize = islandHeight;
-	const bubbleShift =
+	const liveShift =
 		visibleBubbles.length > 0 ? -visibleBubbles.reduce((sum, b) => sum + (b.width ?? bubbleSize) + 8, 0) / 2 : 0;
+	// Hovering merges the bubbles into the pill. The pill stays where it was
+	// (it grows in place) instead of sliding back to the centre, which moved
+	// it out from under the pointer: the click then missed and it didn't open.
+	const heldShiftRef = useRef(0);
+	const holdShift = isHovered && !isOpen;
+	if (!holdShift) heldShiftRef.current = liveShift;
+	const bubbleShift = holdShift ? heldShiftRef.current : liveShift;
 	const GOAL_CARD_WIDTH = 360;
 	// A function: the pill's target width is computed further down.
 	const goalCardLeftAt = (): number | null => {
@@ -3834,7 +3869,9 @@ function App() {
 	const peekKindRef = useRef(peekKind);
 	peekKindRef.current = peekKind;
 	// The downloads card waits 5 s after the pointer leaves, like the page.
-	const cardCloseMs = () => (peekKindRef.current === "downloads" ? DOWNLOADS_LINGER_MS : undefined);
+	// The downloads card closes 1 s after the pointer leaves it; the goal
+	// card keeps its short grace.
+	const leaveCard = () => goalCardIntent.leave(peekKindRef.current === "downloads" ? DOWNLOADS_CARD_CLOSE_MS : undefined);
 	// A captured download waits in the island's "new download" sheet: open the
 	// Downloads page and take the keyboard (Enter / Esc) while it shows.
 	const waitingCount = downloads.snap.items.reduce((n, d) => n + (d.confirm ? 1 : 0), 0);
@@ -3980,14 +4017,14 @@ function App() {
 
 	// Stuck-proofing for the goal card: Esc, the window losing focus, and a
 	// watchdog that closes it once neither the bubble nor the card has been
-	// under the pointer for 1.5 s, 5 s for the downloads card (a missed
+	// under the pointer for 1.5 s (a missed
 	// mouseleave can't leave it open).
 	useEffect(() => {
 		if (!goalCardOpen) return;
 		let lastSeen = Date.now();
 		const watchdog = window.setInterval(() => {
 			if (document.querySelector(".goal-card:hover, .goal-bubble:hover, .dl-bubble:hover")) lastSeen = Date.now();
-			else if (Date.now() - lastSeen > (peekKindRef.current === "downloads" ? DOWNLOADS_LINGER_MS : 1500)) goalCardIntent.closeNow();
+			else if (Date.now() - lastSeen > 1500) goalCardIntent.closeNow();
 		}, 300);
 		const onKey = (e: KeyboardEvent) => {
 			if (e.key === "Escape") goalCardIntent.closeNow();
@@ -4318,13 +4355,19 @@ function App() {
 		const stagingCtx = staging.getContext("2d");
 		let stopped = false;
 		let timer: ReturnType<typeof setTimeout> | null = null;
+		// Until a frame is drawn, ask for one even if the screen hasn't
+		// changed; after that the backend answers a 1-byte "same as before"
+		// and nothing is redrawn (or re-blurred) for an identical frame.
+		let drawn = false;
 		const pull = async () => {
 			if (stopped) return;
 			let delay = 250;
 			try {
-				const buf = await invoke<ArrayBuffer>("glass_capture");
 				const canvas = glassCanvasRef.current;
-				if (buf && buf.byteLength > 8 && canvas && stagingCtx) {
+				const buf = await invoke<ArrayBuffer>("glass_capture", { fresh: !drawn });
+				if (buf && buf.byteLength === 1) {
+					delay = glassActiveRef.current ? 33 : 83;
+				} else if (buf && buf.byteLength > 8 && canvas && stagingCtx) {
 					const view = new DataView(buf);
 					const width = view.getUint32(0, true);
 					const height = view.getUint32(4, true);
@@ -4344,6 +4387,7 @@ function App() {
 							canvas.height = ch;
 						}
 						canvas.getContext("2d")?.drawImage(staging, m, m, cw, ch, 0, 0, cw, ch);
+						drawn = true;
 						// 30 fps while in use, 12 fps at rest.
 						delay = glassActiveRef.current ? 33 : 83;
 					}
@@ -4621,6 +4665,12 @@ function App() {
 	useEffect(() => {
 		const onKey = (e: KeyboardEvent) => {
 			if (e.key === "Escape" && isOpenRef.current) releaseNotchHover();
+			// ← / → step through the views, like the ‹ › buttons (Downloads
+			// included), unless a field, list or slider is using the keys.
+			if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && isOpenRef.current && !e.altKey && !e.ctrlKey && !e.metaKey && arrowKeysSwitchViews(e.target)) {
+				e.preventDefault();
+				cyclePanel(e.key === "ArrowRight" ? 1 : -1);
+			}
 		};
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
@@ -5498,7 +5548,7 @@ function App() {
 											exit={reduceMotion ? { opacity: 0 } : { opacity: 0, filter: "blur(4px)", transition: { duration: 0.1 } }}
 											transition={reduceMotion ? REDUCED_TRANSITION : ISLAND_SPRING}
 										>
-											<DownloadsPanel dl={downloads} update={updates} onPinChange={setNotchPinned} showSheet={sheetShown} onReview={() => setSheetShown(true)} />
+											<DownloadsPanel dl={downloads} update={updates} onPinChange={setNotchPinned} showSheet={sheetShown} onReview={() => setSheetShown(true)} onCycle={cyclePanel} />
 										</motion.div>
 									)}
 								</AnimatePresence>
@@ -6058,7 +6108,7 @@ function App() {
 								exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.97, transition: { duration: 0.12 } }}
 								transition={reduceMotion ? REDUCED_TRANSITION : ISLAND_SPRING}
 								onMouseEnter={() => goalCardIntent.enter()}
-								onMouseLeave={() => goalCardIntent.leave(cardCloseMs())}
+								onMouseLeave={leaveCard}
 								onAnimationComplete={() => reportNotchRect.current()}
 							>
 								{peekKind === "downloads" ? (

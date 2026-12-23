@@ -137,8 +137,30 @@ pub fn sync_now(app: &AppHandle) {
 /// One frame of the screen behind the island: 8 header bytes (width, height
 /// as little-endian u32) then RGBA pixels. Empty when live blur is off, the
 /// island is hidden, or a fullscreen app is in front.
+/// FNV-1a of a frame, with its size.
+fn frame_hash(w: i32, h: i32, pixels: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325 ^ ((w as u64) << 32 | h as u64);
+    for chunk in pixels.chunks_exact(8) {
+        hash ^= u64::from_le_bytes(chunk.try_into().unwrap_or([0; 8]));
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    for b in pixels.chunks_exact(8).remainder() {
+        hash ^= *b as u64;
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+/// Whether this frame differs from the last one sent (and remembers it).
+fn frame_changed(w: i32, h: i32, pixels: &[u8]) -> bool {
+    use std::sync::atomic::AtomicU64;
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let hash = frame_hash(w, h, pixels);
+    LAST.swap(hash, Ordering::Relaxed) != hash
+}
+
 #[tauri::command]
-pub fn glass_capture(app: AppHandle) -> tauri::ipc::Response {
+pub fn glass_capture(app: AppHandle, fresh: Option<bool>) -> tauri::ipc::Response {
     use std::sync::atomic::Ordering::Relaxed;
     let empty = || tauri::ipc::Response::new(Vec::<u8>::new());
     if !live_blur_enabled()
@@ -164,6 +186,13 @@ pub fn glass_capture(app: AppHandle) -> tauri::ipc::Response {
         return empty();
     }
     match grab(x, y, w, h) {
+        // The same picture as last time (the screen behind the island
+        // hasn't changed): a 1-byte "unchanged" answer, so the island skips
+        // redrawing and re-blurring a frame that would look identical.
+        // `fresh`: the island has nothing drawn yet, so always send.
+        Some((tw, th, pixels)) if !frame_changed(tw, th, &pixels) && fresh != Some(true) => {
+            tauri::ipc::Response::new(vec![0u8])
+        }
         Some((tw, th, pixels)) => {
             let mut out = Vec::with_capacity(8 + pixels.len());
             out.extend_from_slice(&(tw as u32).to_le_bytes());
@@ -178,6 +207,19 @@ pub fn glass_capture(app: AppHandle) -> tauri::ipc::Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unchanged_frame_is_not_sent_again() {
+        let a = vec![10u8; 4 * 7 * 3];
+        let mut b = a.clone();
+        b[13] = 11;
+        assert_ne!(frame_hash(7, 3, &a), frame_hash(7, 3, &b));
+        assert_ne!(frame_hash(7, 3, &a), frame_hash(3, 7, &a));
+        frame_changed(7, 3, &a); // the first frame is remembered
+        assert!(!frame_changed(7, 3, &a));
+        assert!(frame_changed(7, 3, &b));
+        assert!(!frame_changed(7, 3, &b));
+    }
 
     #[test]
     fn only_live_blur_hides_from_capture() {

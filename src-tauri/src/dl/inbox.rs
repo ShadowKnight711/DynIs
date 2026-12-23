@@ -113,6 +113,63 @@ pub fn inbox_dir() -> Option<PathBuf> {
     Some(crate::native_host::data_dir()?.join("dl-inbox"))
 }
 
+/// Wakes when something lands in the inbox folder (or after `max_ms`), so a
+/// browser hand-off is picked up at once instead of on the next poll.
+pub struct InboxWatch {
+    #[cfg(windows)]
+    handle: Option<windows::Win32::Foundation::HANDLE>,
+}
+
+impl InboxWatch {
+    pub fn new() -> Self {
+        #[cfg(windows)]
+        {
+            use windows::core::HSTRING;
+            use windows::Win32::Storage::FileSystem::{FindFirstChangeNotificationW, FILE_NOTIFY_CHANGE_FILE_NAME};
+            let handle = inbox_dir().and_then(|dir| {
+                let _ = std::fs::create_dir_all(&dir);
+                let h = unsafe { FindFirstChangeNotificationW(&HSTRING::from(dir.as_os_str()), false, FILE_NOTIFY_CHANGE_FILE_NAME) }.ok()?;
+                (!h.is_invalid()).then_some(h)
+            });
+            Self { handle }
+        }
+        #[cfg(not(windows))]
+        Self {}
+    }
+
+    /// Waits for a change, at most `max_ms` (falls back to a 300 ms poll if
+    /// the folder can't be watched).
+    pub fn wait(&mut self, max_ms: u32) {
+        #[cfg(windows)]
+        if let Some(h) = self.handle {
+            use windows::Win32::Foundation::WAIT_FAILED;
+            use windows::Win32::Storage::FileSystem::FindNextChangeNotification;
+            use windows::Win32::System::Threading::WaitForSingleObject;
+            let r = unsafe { WaitForSingleObject(h, max_ms) };
+            if r == WAIT_FAILED || unsafe { FindNextChangeNotification(h) }.is_err() {
+                self.close();
+                std::thread::sleep(Duration::from_millis(300));
+            }
+            return;
+        }
+        let _ = max_ms;
+        std::thread::sleep(Duration::from_millis(300));
+    }
+
+    fn close(&mut self) {
+        #[cfg(windows)]
+        if let Some(h) = self.handle.take() {
+            let _ = unsafe { windows::Win32::Storage::FileSystem::FindCloseChangeNotification(h) };
+        }
+    }
+}
+
+impl Drop for InboxWatch {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
 pub fn heartbeat_path() -> Option<PathBuf> {
     Some(crate::native_host::data_dir()?.join("dl-engine.json"))
 }

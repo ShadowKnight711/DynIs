@@ -178,6 +178,36 @@ export interface DownloadsSnapshot {
 	after: "nothing" | "sleep" | "shutdown";
 	countdown: number | null;
 	defaultFolder: string;
+	/** Refresh Download Link, while its sheet waits for a new link. */
+	refresh?: RefreshWait | null;
+}
+
+/** A new link for a download, with the browser's details when it was caught. */
+export interface NewLink {
+	url: string;
+	referrer?: string | null;
+	cookies?: string | null;
+	userAgent?: string | null;
+}
+export interface RefreshWait {
+	id: string;
+	since: number;
+	caught: NewLink | null;
+}
+/** "same" (go), "maybe" (Use Anyway?) or "different" (refused). */
+export interface RefreshCheck {
+	verdict: "same" | "maybe" | "different";
+	reason: string | null;
+	size: number | null;
+}
+/** Downloads whose link can be refreshed: plain links that aren't running. */
+export function canRefreshLink(d: DownloadItem): boolean {
+	return !d.torrent && !d.video && (d.status === "failed" || d.status === "paused");
+}
+/** Looks like one web link (for pasting from the clipboard). */
+export function looksLikeLink(text: string): boolean {
+	const t = text.trim();
+	return /^https?:\/\/\S+$/i.test(t) && t.length < 8000;
 }
 
 export const EMPTY_DOWNLOADS: DownloadsSnapshot = { items: [], offers: [], after: "nothing", countdown: null, defaultFolder: "" };

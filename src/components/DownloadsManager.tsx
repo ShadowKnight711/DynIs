@@ -9,6 +9,7 @@ import { invoke } from "@tauri-apps/api/core";
 import {
 	CalendarClock,
 	ChevronDown,
+	ChevronLeft,
 	ChevronRight,
 	CircleStop,
 	FolderOpen,
@@ -25,7 +26,8 @@ import {
 	Trash2,
 	X
 } from "lucide-react";
-import { formatBytes, formatSpeed, statusLine, type DownloadItem } from "../downloads";
+import { readText } from "@tauri-apps/plugin-clipboard-manager";
+import { canRefreshLink, formatBytes, formatSpeed, looksLikeLink, statusLine, type DownloadItem, type NewLink, type RefreshCheck, type RefreshWait } from "../downloads";
 import {
 	COLUMNS,
 	DEFAULT_SORT,
@@ -72,7 +74,9 @@ export function DownloadsManager({
 	onToggleAdd,
 	addBox,
 	notices,
-	onError
+	onError,
+	refresh = null,
+	onCycle
 }: {
 	/** The listed downloads (waiting ones excluded). */
 	items: DownloadItem[];
@@ -82,7 +86,13 @@ export function DownloadsManager({
 	addBox: ReactNode;
 	notices: ReactNode;
 	onError: (m: string) => void;
+	/** Refresh Download Link, while it waits (from the snapshot). */
+	refresh?: RefreshWait | null;
+	/** The island's previous / next view (the other pages have these arrows
+	 *  beside the clock; this page has no clock, so they sit here). */
+	onCycle?: (direction: 1 | -1) => void;
 }) {
+	const [refreshing, setRefreshing] = useState<string | null>(null);
 	const [node, setNode] = useState<TreeNode>("all");
 	const [allOpen, setAllOpen] = useState(true);
 	const [showTree, setShowTree] = useState(true);
@@ -268,6 +278,13 @@ export function DownloadsManager({
 	return (
 		<div className="dlp dlm" ref={rootRef} onClick={(e) => e.stopPropagation()}>
 			<div className="dlm-toolbar" role="toolbar" aria-label="Downloads">
+				{onCycle && (
+					<>
+						<ToolButton icon={<ChevronLeft size={15} />} label="Previous Panel" onClick={() => onCycle(-1)} iconOnly />
+						<ToolButton icon={<ChevronRight size={15} />} label="Next Panel" onClick={() => onCycle(1)} iconOnly />
+						<span className="dlm-sep" aria-hidden="true" />
+					</>
+				)}
 				<ToolButton icon={<PanelLeft size={15} />} label={showTree ? "Hide Categories" : "Show Categories"} pressed={showTree} onClick={() => setShowTree(!showTree)} iconOnly />
 				<span className="dlm-sep" aria-hidden="true" />
 				<ToolButton icon={<Plus size={15} />} label="Add URL" pressed={adding} onClick={onToggleAdd} />
@@ -365,7 +382,19 @@ export function DownloadsManager({
 						setMenu(null);
 						gridRef.current?.focus({ preventScroll: true });
 					}}
-					items={menuItems(picked, dl, run, { resume, stop, askDelete, setProps })}
+					items={menuItems(picked, dl, run, { resume, stop, askDelete, setProps, refreshLink: setRefreshing })}
+				/>
+			)}
+
+			{refreshing && byId.get(refreshing) && (
+				<RefreshLink
+					d={byId.get(refreshing)!}
+					dl={dl}
+					wait={refresh?.id === refreshing ? refresh : null}
+					onClose={() => {
+						setRefreshing(null);
+						gridRef.current?.focus({ preventScroll: true });
+					}}
 				/>
 			)}
 
@@ -585,6 +614,7 @@ function menuItems(
 		stop: (l: DownloadItem[]) => void;
 		askDelete: (l: DownloadItem[]) => void;
 		setProps: (id: string) => void;
+		refreshLink: (id: string) => void;
 	}
 ): MenuEntry[] {
 	const first = picked[0];
@@ -599,6 +629,7 @@ function menuItems(
 		"sep",
 		running ? { label: "Pause", onSelect: () => act.stop(picked) } : { label: "Resume", disabled: !resumable, onSelect: () => act.resume(picked) },
 		{ label: "Speed Limiter", checked: limitOn, disabled: unfinished.length === 0, onSelect: () => unfinished.forEach((d) => run(dl.toggleLimit(d.id, !limitOn))) },
+		{ label: "Refresh Download Link…", disabled: !single || !canRefreshLink(first), onSelect: () => act.refreshLink(first.id) },
 		{ label: "Redownload", disabled: picked.some((d) => d.status === "downloading"), onSelect: () => picked.forEach((d) => run(dl.redownload(d.id))) },
 		"sep",
 		{ label: "Move to Top of Queue", disabled: unfinished.length === 0, onSelect: () => [...unfinished].reverse().forEach((d) => run(dl.move(d.id, -100_000))) },
@@ -752,6 +783,164 @@ function Properties({ d, onClose }: { d: DownloadItem; onClose: () => void }) {
 					</div>
 				))}
 			</dl>
+		</div>
+	);
+}
+
+/** Refresh Download Link (IDM's "Refresh download address"): a new link to
+ *  the same file, from a paste or from the browser, and the download carries
+ *  on where it stopped. The new link is checked first: the same size goes,
+ *  a different size is refused, an unknown one asks. */
+function RefreshLink({ d, dl, wait, onClose }: { d: DownloadItem; dl: DownloadActions; wait: RefreshWait | null; onClose: () => void }) {
+	const [url, setUrl] = useState("");
+	const [link, setLink] = useState<NewLink | null>(null);
+	const [busy, setBusy] = useState(false);
+	const [opened, setOpened] = useState(false);
+	const [check, setCheck] = useState<RefreshCheck | null>(null);
+	const [error, setError] = useState("");
+	const inputRef = useRef<HTMLInputElement>(null);
+
+	// Wait for the browser (or a copied link) while the sheet is open; a link
+	// on the clipboard fills the box.
+	useEffect(() => {
+		dl.refreshWait(d.id, false).catch((e) => setError(String((e as Error).message ?? e)));
+		readText()
+			.then((t) => {
+				if (t && looksLikeLink(t) && t.trim() !== d.url) setUrl(t.trim());
+			})
+			.catch(() => {});
+		setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 30);
+		return () => {
+			dl.refreshCancel().catch(() => {});
+		};
+	}, [d.id]);
+
+	const verify = async (next: NewLink) => {
+		setBusy(true);
+		setError("");
+		setCheck(null);
+		setLink(next);
+		try {
+			const c = await dl.refreshCheck(d.id, next);
+			if (c.verdict === "same") {
+				await dl.refreshApply(d.id, next);
+				onClose();
+				return;
+			}
+			setCheck(c);
+		} catch (e) {
+			setError(String((e as Error).message ?? e));
+		} finally {
+			setBusy(false);
+		}
+	};
+
+	// The browser handed over this file: check it straight away.
+	useEffect(() => {
+		if (wait?.caught && !busy) {
+			setUrl(wait.caught.url);
+			verify(wait.caught);
+		}
+	}, [wait?.caught?.url]);
+
+	const useAnyway = async () => {
+		if (!link) return;
+		setBusy(true);
+		try {
+			await dl.refreshApply(d.id, link);
+			onClose();
+		} catch (e) {
+			setError(String((e as Error).message ?? e));
+			setBusy(false);
+		}
+	};
+
+	useEffect(() => {
+		const key = (e: KeyboardEvent) => {
+			if (e.key === "Escape") {
+				e.preventDefault();
+				e.stopPropagation();
+				onClose();
+			}
+		};
+		window.addEventListener("keydown", key, true);
+		return () => window.removeEventListener("keydown", key, true);
+	}, [onClose]);
+
+	const openPage = () => {
+		setError("");
+		dl.refreshWait(d.id, true)
+			.then(() => setOpened(true))
+			.catch((e) => setError(String((e as Error).message ?? e)));
+	};
+
+	return (
+		<div className="dlm-props dlm-refresh" role="dialog" aria-modal="true" aria-labelledby="dlm-refresh-title">
+			<div className="dlm-props-head">
+				<span id="dlm-refresh-title" className="dlm-props-title">
+					Refresh Download Link
+				</span>
+				<button type="button" className="home-icon-btn" aria-label="Close" title="Close" onClick={onClose}>
+					<X size={14} />
+				</button>
+			</div>
+			<p className="dlm-refresh-text">
+				Paste a new link to <strong>{d.fileName}</strong>, or open the page and start the download again: DynIs catches it and carries on from{" "}
+				{formatBytes(d.received)}
+				{d.size ? ` of ${formatBytes(d.size)}` : ""}.
+			</p>
+			<form
+				className="dlm-refresh-row"
+				onSubmit={(e) => {
+					e.preventDefault();
+					if (url.trim()) verify({ url: url.trim() });
+				}}
+			>
+				<input
+					ref={inputRef}
+					className="dl-info-input"
+					value={url}
+					placeholder="https://…"
+					aria-label="New link"
+					spellCheck={false}
+					onChange={(e) => {
+						setUrl(e.target.value);
+						setCheck(null);
+						setError("");
+					}}
+				/>
+				<button type="submit" className="goals-btn primary" disabled={busy || !url.trim()}>
+					{busy ? "Checking…" : "Use Link"}
+				</button>
+			</form>
+			<div className="dlm-refresh-row">
+				<button type="button" className="goals-btn" onClick={openPage} disabled={busy}>
+					Open Page
+				</button>
+				<span className="dlm-refresh-note" role="status">
+					{opened && !wait?.caught ? "Waiting for the browser… start the download there again." : ""}
+				</span>
+			</div>
+			{check && (
+				<div className={`dlm-refresh-check ${check.verdict}`} role="alert">
+					<span>{check.reason}</span>
+					{check.verdict === "maybe" && (
+						<span className="dlm-ask-actions">
+							<button type="button" className="goals-btn" onClick={() => setCheck(null)}>
+								Cancel
+							</button>
+							<button type="button" className="goals-btn primary" onClick={useAnyway} disabled={busy}>
+								Use Anyway
+							</button>
+						</span>
+					)}
+				</div>
+			)}
+			{error && (
+				<p className="dlm-refresh-check different" role="alert">
+					{error}
+				</p>
+			)}
 		</div>
 	);
 }
